@@ -1,3 +1,5 @@
+import { cleanName } from './core/match';
+
 /** ค่าที่ผู้เล่นเลือกเอง จำไว้ในเครื่องนี้เท่านั้น (ค่าปรับสมดุลเกมอยู่ใน config.ts) */
 export const SKINS = {
   white: 'ขาว',
@@ -12,10 +14,12 @@ export interface Settings {
   sound: boolean;
   vibrate: boolean;
   debug: boolean;
+  /** ชื่อที่ใช้ในห้อง */
+  name: string;
 }
 
 const KEY = 'plaab.settings';
-const DEFAULTS: Settings = { skin: 'white', sound: true, vibrate: true, debug: false };
+const DEFAULTS: Settings = { skin: 'white', sound: true, vibrate: true, debug: false, name: '' };
 
 export function parseSettings(raw: string | null): Settings {
   let saved: Partial<Record<keyof Settings, unknown>> = {};
@@ -34,6 +38,7 @@ export function parseSettings(raw: string | null): Settings {
     sound: flag('sound'),
     vibrate: flag('vibrate'),
     debug: flag('debug'),
+    name: typeof saved.name === 'string' ? cleanName(saved.name) : DEFAULTS.name,
   };
 }
 

@@ -6,9 +6,13 @@ import { DroneView } from './drone/view';
 import { Sound } from './fx/audio';
 import { Game } from './game';
 import { GunView } from './gun/view';
+import { cleanCode } from './core/room-code';
+import type { Room } from './net/room';
 import { PeopleBooth } from './people-booth';
 import { installOffer, promptInstall } from './pwa/install';
 import { startOffline } from './pwa/offline';
+import { RoomBooth } from './room-booth';
+import { RoomFlow } from './room-flow';
 import { settings } from './settings';
 import { Hud } from './ui/hud';
 import { Overlay } from './ui/overlay';
@@ -35,7 +39,7 @@ let backdrop: string | undefined;
 
 /** ใช้ตัวตรวจจับเดิมซ้ำเมื่อออกแล้วเข้าใหม่ ไม่ต้องโหลดโมเดลอีก */
 let detector: Promise<Detector> | null = null;
-let session: { game: Game; camera: Camera; hud: Hud; paused: boolean; unlockZoom: () => void } | null = null;
+let session: { game: Game; camera: Camera; hud: Hud; leave: () => void; paused: boolean; menu: HTMLDialogElement | null; unlockZoom: () => void } | null = null;
 let wakeLock: WakeLockSentinel | null = null;
 
 if (params.get('debug') === '1') settings.debug = true;
@@ -97,7 +101,8 @@ async function goPasses(): Promise<void> {
       sound.unlock();
       sound.fire();
     },
-    next: goHome,
+    // เปิดจากลิงก์ที่เพื่อนส่งมา ไปหน้าเข้าห้องเลย
+    next: () => (invited ? rooms.enter(invited) : goHome()),
   });
 
   const askCamera = async () => {
@@ -154,9 +159,25 @@ function goHome(): void {
 }
 
 function goModes(): void {
+  invited = '';
   endSession();
-  show(modesScreen(gun, () => void startGame('people'), () => void startGame('drones'), goHome));
+  show(modesScreen(gun, () => void startGame('people'), () => void startGame('drones'), () => rooms.enter(), goHome));
 }
+
+/** รหัสห้องจากลิงก์เชิญ ใช้ครั้งเดียว */
+let invited = cleanCode(params.get('room') ?? '');
+
+const rooms = new RoomFlow(gun, {
+  show,
+  openGame: async (room, retry, leave) => (await openSession((hud, overlay, say) => openRoom(room, hud, overlay, say), CAMERA_BOOTH_HELP, retry, leave)) as RoomBooth | null,
+  closeGame: endSession,
+  keepAwake: () => void keepAwake(),
+  touched: () => {
+    sound.unlock();
+    void enterLandscape();
+  },
+  exit: goModes,
+});
 
 function applySettings(): void {
   sound.setMuted(!settings.sound);
@@ -165,24 +186,46 @@ function applySettings(): void {
 
 // ---- เกม ----
 
-type Mode = 'people' | 'drones';
+type OpenBooth = (hud: Hud, overlay: Overlay, say: (text: string) => void) => Promise<Booth>;
+
+const CAMERA_BOOTH_HELP: [string, string] = [
+  'โหลดตัวตรวจจับคนไม่สำเร็จ',
+  'ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง ถ้ายังไม่ได้ ให้อัปเดตเบราว์เซอร์เป็นรุ่นล่าสุด',
+];
+const DRONE_BOOTH_HELP: [string, string] = [
+  'เครื่องนี้แสดงโดรน 3D ไม่ได้',
+  'ปิดแท็บอื่นแล้วลองอีกครั้ง หรือเปิดการเร่งด้วยฮาร์ดแวร์ในเบราว์เซอร์',
+];
 
 /** เรียกจากการแตะปุ่มเสมอ เสียง เต็มจอ และเซนเซอร์ต้องขอในจังหวะนั้น */
-async function startGame(mode: Mode): Promise<void> {
-  endSession();
+async function startGame(mode: 'people' | 'drones'): Promise<void> {
   sound.unlock();
   // ต้องขอก่อนเต็มจอ เพราะเต็มจออาจใช้สิทธิ์จากการแตะครั้งนี้ไป
   const motion = mode === 'drones' ? askMotionPermission() : null;
   void enterLandscape();
   const retry = () => void startGame(mode);
+  if (mode === 'drones') await openSession(openDrones, DRONE_BOOTH_HELP, retry, goModes, motion);
+  else await openSession(openPeople, CAMERA_BOOTH_HELP, retry, goModes);
+}
 
+/** เปิดกล้องและเริ่มเกม คืน null ถ้าไม่สำเร็จ โดยแสดงหน้าปัญหาให้แล้ว */
+async function openSession(
+  openBooth: OpenBooth,
+  boothHelp: [string, string],
+  retry: () => void,
+  leave: () => void,
+  motion: Promise<unknown> | null = null,
+): Promise<Booth | null> {
+  endSession();
   // วิดีโอต้องอยู่ในหน้าเว็บก่อนสั่งเล่น ไม่อย่างนั้นเบราว์เซอร์อาจยกเลิก หน้าโหลดจึงซ้อนทับเกมไว้
   const loading = loadingScreen();
   const hud = new Hud(gun);
   show(hud.root);
   app.append(loading.el);
-  loading.say(motion ? 'กดอนุญาตถ้าเครื่องถามเรื่องการเคลื่อนไหว' : 'กำลังเปิดกล้อง');
-  await motion;
+  if (motion) {
+    loading.say('กดอนุญาตถ้าเครื่องถามเรื่องการเคลื่อนไหว');
+    await motion;
+  }
 
   loading.say('กำลังเปิดกล้อง');
   const camera = new Camera(hud.video);
@@ -191,33 +234,41 @@ async function startGame(mode: Mode): Promise<void> {
   } catch (error) {
     console.error(error);
     const problem = error instanceof CameraError ? error.problem : 'unknown';
-    show(problemScreen(...CAMERA_HELP[problem], 'ลองอีกครั้ง', retry, goHome));
-    return;
+    show(problemScreen(...CAMERA_HELP[problem], 'ลองอีกครั้ง', retry, leave));
+    return null;
   }
 
   const overlay = new Overlay(hud.canvas);
   let booth: Booth;
   try {
-    booth = mode === 'drones' ? await openDrones(hud, overlay, loading.say) : await openPeople(hud, overlay, loading.say);
+    booth = await openBooth(hud, overlay, loading.say);
   } catch (error) {
     console.error(error);
     camera.stop();
-    const help: [string, string] =
-      mode === 'drones'
-        ? ['เครื่องนี้แสดงโดรน 3D ไม่ได้', 'ปิดแท็บอื่นแล้วลองอีกครั้ง หรือเปิดการเร่งด้วยฮาร์ดแวร์ในเบราว์เซอร์']
-        : ['โหลดตัวตรวจจับคนไม่สำเร็จ', 'ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง ถ้ายังไม่ได้ ให้อัปเดตเบราว์เซอร์เป็นรุ่นล่าสุด'];
-    show(problemScreen(...help, 'ลองอีกครั้ง', retry, goHome));
-    return;
+    show(problemScreen(...boothHelp, 'ลองอีกครั้ง', retry, leave));
+    return null;
+  }
+  // ออกไปหน้าอื่นระหว่างรอ เช่น ห้องปิด
+  if (!hud.root.isConnected) {
+    camera.stop();
+    return null;
   }
 
   const game = new Game(hud, overlay, booth, sound, pauseGame);
-  session = { game, camera, hud, paused: false, unlockZoom: lockZoom(hud.root) };
-  camera.onLost = () => cameraLost(mode);
+  if (booth instanceof RoomBooth) booth.attach(game);
+  session = { game, camera, hud, leave, paused: false, menu: null, unlockZoom: lockZoom(hud.root) };
+  camera.onLost = () => cameraLost(retry, leave);
   hud.mountGun();
   loading.el.remove();
   game.setDebug(settings.debug);
   game.start();
   void keepAwake();
+  return booth;
+}
+
+async function openRoom(room: Room, hud: Hud, overlay: Overlay, say: (text: string) => void): Promise<Booth> {
+  say('กำลังเตรียมตัวตรวจจับคน');
+  return new RoomBooth(hud, overlay, await loadDetector(), room, sound);
 }
 
 async function openPeople(hud: Hud, overlay: Overlay, say: (text: string) => void): Promise<Booth> {
@@ -238,19 +289,22 @@ function pauseGame(): void {
   const current = session;
   current.paused = true;
   current.game.pause();
-  const dialog = openDialog('พักเกม', settingsList(applySettings), [
-    ['ออก', goModes],
+  // ในห้อง คนอื่นยังเล่นอยู่ พักได้แค่จอของเรา
+  const dialog = openDialog(rooms.active ? 'คนอื่นยังเล่นอยู่' : 'พักเกม', settingsList(applySettings), [
+    ['ออก', current.leave],
     ['เล่นต่อ', () => {}],
   ]);
+  current.menu = dialog;
   // ปิดด้วยปุ่มเล่นต่อหรือปุ่มย้อนกลับของเครื่องก็กลับเข้าเกมเหมือนกัน
   dialog.addEventListener('close', () => {
     if (session !== current) return;
     current.paused = false;
+    current.menu = null;
     current.game.start();
   });
 }
 
-function cameraLost(mode: Mode): void {
+function cameraLost(retry: () => void, leave: () => void): void {
   if (!session) return;
   endSession();
   show(
@@ -258,23 +312,30 @@ function cameraLost(mode: Mode): void {
       'กล้องหยุดทำงาน',
       'อาจมีสายเข้าหรือแอปอื่นใช้กล้อง เปิดกล้องอีกครั้งเพื่อเล่นต่อ',
       'เปิดกล้องอีกครั้ง',
-      () => void startGame(mode),
-      goHome,
+      retry,
+      leave,
     ),
   );
 }
 
 function endSession(): void {
+  closeSession();
+  // ห้องรอยังต้องเปิดจอค้างไว้ ถ้าเครื่องเจ้าของห้องล็อกจอ ทุกคนจะหลุด
+  if (rooms.active) return;
+  void wakeLock?.release().catch(() => {});
+  wakeLock = null;
+}
+
+function closeSession(): void {
   if (!session) return;
-  const { game, camera, hud, unlockZoom } = session;
+  const { game, camera, hud, unlockZoom, menu } = session;
   session = null;
+  menu?.close();
   unlockZoom();
   camera.onLost = null;
   game.stop();
   camera.stop();
   hud.destroy();
-  void wakeLock?.release().catch(() => {});
-  wakeLock = null;
 }
 
 /** Android: เต็มจอและล็อกแนวนอน iPhone ทำไม่ได้ จึงใช้ข้อความให้หมุนเครื่องแทน */
@@ -289,6 +350,7 @@ async function enterLandscape(): Promise<void> {
 }
 
 async function keepAwake(): Promise<void> {
+  if (wakeLock && !wakeLock.released) return;
   try {
     wakeLock = (await navigator.wakeLock?.request('screen')) ?? null;
   } catch {
@@ -297,9 +359,10 @@ async function keepAwake(): Promise<void> {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible' || !session) return;
+  if (document.visibilityState !== 'visible') return;
+  if (session || rooms.active) void keepAwake();
+  if (!session) return;
   sound.unlock();
-  void keepAwake();
   const { camera } = session;
   camera.resume().catch(() => camera.onLost?.());
 });

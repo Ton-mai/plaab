@@ -1,5 +1,6 @@
 import { CONFIG } from '../config';
 import type { GunView } from '../gun/view';
+import { SHIRTS, type Shirt } from '../core/shirts';
 import { ammoRing, crosshair, ICONS, ringDash, rotateIcon } from './art';
 
 export interface HudState {
@@ -8,6 +9,14 @@ export interface HudState {
   /** 0-1 */
   reloadProgress: number;
   onTarget: 'head' | 'body' | null;
+}
+
+/** ผู้เล่นคนอื่นในห้อง */
+export interface SquadMate {
+  name: string;
+  shirt: Shirt | null;
+  hp: number;
+  online: boolean;
 }
 
 /** ปุ่ม ตัวเลข และปืนบนจอ ไม่มีกติกาเกมอยู่ในนี้ */
@@ -32,10 +41,16 @@ export class Hud {
   private readonly message: HTMLElement;
   private readonly notice: HTMLElement;
   private readonly score: HTMLElement;
+  private readonly hurtEl: HTMLElement;
+  private readonly banner: HTMLElement;
+  private readonly self: HTMLElement;
+  private readonly squad: HTMLElement;
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   private messageTimer: ReturnType<typeof setTimeout> | undefined;
   private shownLit = -1;
   private shownNotice = '';
+  private shownBanner = '';
+  private shownSquad = '';
 
   constructor(private readonly gun: GunView | null) {
     this.root = document.createElement('main');
@@ -46,12 +61,16 @@ export class Hud {
         <canvas></canvas>
       </div>
       <div class="vignette"></div>
+      <div class="hurt"></div>
       <div class="gun-layer"></div>
       ${crosshair()}
       <p class="message" role="status"></p>
       <p class="notice" role="status" hidden></p>
+      <p class="banner" role="status" hidden><strong></strong><span></span></p>
       <pre class="debug" hidden></pre>
       <button class="round-button pause" data-id="pause" type="button" aria-label="พัก">${ICONS.pause}</button>
+      <div class="self" role="img" hidden><strong></strong><div class="self-bar"><i></i></div></div>
+      <ul class="squad" hidden></ul>
       <p class="score" hidden><strong></strong><span></span></p>
       <div class="ammo" role="img">
         <span class="ammo-count">${ICONS.bolt}<strong></strong></span>
@@ -84,6 +103,10 @@ export class Hud {
     this.message = get('.message');
     this.notice = get('.notice');
     this.score = get('.score');
+    this.hurtEl = get('.hurt');
+    this.banner = get('.banner');
+    this.self = get('.self');
+    this.squad = get('.squad');
   }
 
   /** ใส่ภาพ 3D ไว้เหนือวิดีโอ แต่ใต้หลอดเลือดและลำแสง */
@@ -95,6 +118,54 @@ export class Hud {
     this.score.hidden = false;
     this.score.querySelector('strong')!.textContent = main;
     this.score.querySelector('span')!.textContent = detail;
+  }
+
+  /** เลือดของเรา และของทุกคนในห้อง */
+  setHealth(hp: number, squad: readonly SquadMate[]): void {
+    const key = JSON.stringify([hp, squad]);
+    if (key === this.shownSquad) return;
+    this.shownSquad = key;
+    const { maxHp } = CONFIG.damage;
+    this.root.classList.add('in-room');
+    this.root.classList.toggle('is-out', hp <= 0);
+    this.self.hidden = false;
+    this.self.classList.toggle('low', hp <= maxHp * 0.34);
+    this.self.setAttribute('aria-label', `เลือดของคุณ ${hp}`);
+    this.self.querySelector('strong')!.textContent = String(hp);
+    this.self.style.setProperty('--hp', String(hp / maxHp));
+    this.squad.hidden = false;
+    this.squad.replaceChildren(
+      ...squad.map((mate) => {
+        const row = document.createElement('li');
+        row.classList.toggle('out', mate.hp <= 0);
+        row.style.setProperty('--hp', String(mate.hp / maxHp));
+        row.style.setProperty('--shirt', mate.shirt ? SHIRTS[mate.shirt].shades[0] : '#8b949c');
+        const name = document.createElement('span');
+        name.textContent = mate.name;
+        const state = document.createElement('b');
+        state.textContent = mate.hp <= 0 ? 'ออก' : mate.online ? String(mate.hp) : 'หลุด';
+        row.append(name, state);
+        return row;
+      }),
+    );
+  }
+
+  /** ตัวใหญ่กลางจอ: นับถอยหลังและผลแพ้ชนะ ส่งว่างเพื่อซ่อน */
+  setBanner(main: string, detail = ''): void {
+    const key = `${main}|${detail}`;
+    if (key === this.shownBanner) return;
+    this.shownBanner = key;
+    this.banner.hidden = main === '';
+    this.banner.querySelector('strong')!.textContent = main;
+    this.banner.querySelector('span')!.textContent = detail;
+    if (main && !this.reducedMotion.matches) {
+      this.banner.animate([{ transform: 'translate(-50%, -50%) scale(1.25)', opacity: 0.4 }, { transform: 'translate(-50%, -50%)', opacity: 1 }], { duration: 160, easing: 'ease-out' });
+    }
+  }
+
+  /** จอแดงแวบเดียวเมื่อเราโดนยิง */
+  hurt(): void {
+    this.hurtEl.animate([{ opacity: 1 }, { opacity: 0 }], { duration: CONFIG.fx.hurtMs, easing: 'ease-in' });
   }
 
   /** เรียกหลังใส่ root ลงหน้าเว็บแล้ว */

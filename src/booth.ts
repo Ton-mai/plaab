@@ -2,6 +2,7 @@ import type { Overlay } from './ui/overlay';
 
 /** ผลของการยิงหนึ่งนัด */
 export interface ShotOutcome {
+  /** ว่างคือยังไม่รู้ผล รอเจ้าของห้องตัดสิน แล้วส่งมาทาง Game.report */
   text: string;
   tone: 'plain' | 'good';
   /** ตัวเลขดาเมจ มีเฉพาะตอนโดน */
@@ -20,6 +21,10 @@ export interface Booth {
   /** เป้ากลางจอทับอะไรอยู่ */
   aimedAt(now: number): 'head' | 'body' | null;
   shoot(now: number): ShotOutcome;
+  /** ตอนนี้ยิงไม่ได้เพราะอะไร ว่างคือยิงได้ */
+  hold?(now: number): string;
+  /** ผู้เล่นเริ่มรีโหลด */
+  reloaded?(): void;
   draw(now: number, overlay: Overlay, debug: boolean): void;
   /** ข้อความค้างด้านบน ว่างคือไม่มี */
   notice(now: number): string;

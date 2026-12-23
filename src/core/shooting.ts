@@ -13,6 +13,8 @@ export interface ShotTarget {
   ageMs: number;
   /** เลือดหมดแล้ว */
   out: boolean;
+  /** เห็นคน แต่ยังไม่แน่ใจว่าเป็นใคร */
+  unsure?: boolean;
 }
 
 export type MissReason =
@@ -25,7 +27,9 @@ export type MissReason =
   /** เห็นคน แต่เป้าอยู่นอกกรอบ */
   | 'outside'
   /** เป้าทับคนที่เลือดหมดแล้ว */
-  | 'already-out';
+  | 'already-out'
+  /** เป้าทับคนที่บอกไม่ได้ว่าเป็นใคร ห้ามลดเลือดใคร */
+  | 'unsure';
 
 export type ShotResult =
   | { hit: true; targetId: number; zone: Zone; damage: number }
@@ -68,6 +72,7 @@ export function evaluateShot(input: ShotInput): ShotResult {
       : { hit: false, reason: 'no-people' };
   }
 
+  if (front.unsure) return { hit: false, reason: 'unsure', targetId: front.id };
   if (front.out) return { hit: false, reason: 'already-out', targetId: front.id };
   const zone = zoneAt(front, aim)!;
   return { hit: true, targetId: front.id, zone, damage: CONFIG.damage[zone] };

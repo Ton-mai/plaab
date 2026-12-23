@@ -1,9 +1,25 @@
 import * as THREE from 'three';
 import { buildDrone, DRONE_COLORS } from '../drone/model';
+import { SHIRTS, type Shirt } from '../core/shirts';
 import type { GunView } from '../gun/view';
 import { buildFigure } from '../three/figure';
 
 export type ModePicture = 'practice' | 'drones' | 'rooms';
+
+const players = new Map<Shirt | null, string>();
+
+/** หุ่นใส่เสื้อสีที่เลือก สำหรับที่นั่งในห้องรอ */
+export function playerPicture(gun: GunView | null, shirt: Shirt | null): string | null {
+  if (!gun) return null;
+  let picture = players.get(shirt);
+  if (!picture) {
+    const figure = buildFigure(shirt ? SHIRTS[shirt].shades[0] : '#aeb5bb', shirt === 'orange' || shirt === 'red' ? '#ffffff' : '#ff5314');
+    figure.rotation.y = -0.3;
+    picture = gun.photo(new THREE.Group().add(figure), [0, 0.42, 2.2], [0, 0.4, 0]);
+    players.set(shirt, picture);
+  }
+  return picture;
+}
 
 let cached: Record<ModePicture, string> | null = null;
 

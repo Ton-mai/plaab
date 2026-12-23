@@ -65,6 +65,21 @@ export class Sound {
     this.tone('triangle', 1760, 1760, 0.2, 0.2, 0.4);
   }
 
+  /** เราโดนยิง */
+  hurt(): void {
+    this.hiss(700, 0, 0.16, 0.8);
+    this.tone('sawtooth', 240, 90, 0, 0.24, 0.45);
+  }
+
+  /** นับถอยหลังทีละวินาที และตอนเริ่ม */
+  count(last: boolean): void {
+    this.tone('square', last ? 1174 : 587, last ? 1174 : 587, 0, last ? 0.35 : 0.1, 0.2);
+  }
+
+  victory(): void {
+    [523, 659, 784, 1046].forEach((f, i) => this.tone('triangle', f, f, i * 0.12, i === 3 ? 0.5 : 0.14, 0.5));
+  }
+
   empty(): void {
     this.tone('square', 170, 120, 0, 0.05, 0.25);
   }

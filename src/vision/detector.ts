@@ -10,8 +10,8 @@ export interface DetectorInfo {
 
 export interface Detector {
   readonly info: DetectorInfo;
-  /** ส่งได้ทีละเฟรม ผู้เรียกต้องรอผลก่อนส่งเฟรมใหม่ */
-  detect(video: HTMLVideoElement, timestamp: number, zoom: number): Promise<Detection>;
+  /** ส่งได้ทีละเฟรม ถ้าเฟรมก่อนยังไม่เสร็จจะต่อคิว readLooks คืออ่านสีเสื้อด้วย */
+  detect(video: HTMLVideoElement, timestamp: number, zoom: number, readLooks: boolean): Promise<Detection>;
 }
 
 export interface Detection extends EngineResult {
@@ -43,6 +43,8 @@ export async function createDetector(prefs: DetectorPreferences = {}): Promise<D
 }
 
 class WorkerDetector implements Detector {
+  /** ออกจากเกมแล้วเข้าใหม่เร็ว ๆ เฟรมค้างของเกมก่อนต้องจบก่อน */
+  private last: Promise<unknown> = Promise.resolve();
   private pending: { resolve: (r: EngineResult) => void; reject: (e: Error) => void } | null = null;
 
   private constructor(
@@ -83,12 +85,18 @@ class WorkerDetector implements Detector {
     });
   }
 
-  async detect(video: HTMLVideoElement, timestamp: number, zoom: number): Promise<Detection> {
+  detect(video: HTMLVideoElement, timestamp: number, zoom: number, readLooks: boolean): Promise<Detection> {
+    const result = this.last.then(() => this.send(video, timestamp, zoom, readLooks));
+    this.last = result.catch(() => {});
+    return result;
+  }
+
+  private async send(video: HTMLVideoElement, timestamp: number, zoom: number, readLooks: boolean): Promise<Detection> {
     const region = regionOf(video, zoom);
     const bitmap = await captureFrame(video, region);
     return new Promise((resolve, reject) => {
       this.pending = { resolve: (r) => resolve({ ...r, region }), reject };
-      this.worker.postMessage({ type: 'frame', bitmap, timestamp } satisfies ToWorker, [bitmap]);
+      this.worker.postMessage({ type: 'frame', bitmap, timestamp, readLooks } satisfies ToWorker, [bitmap]);
     });
   }
 }
@@ -99,13 +107,13 @@ async function createMainThreadDetector(options: EngineOptions): Promise<Detecto
   const info: DetectorInfo = { thread: 'main', delegate: engine.delegate };
   return {
     info,
-    async detect(video, timestamp, zoom) {
+    async detect(video, timestamp, zoom, readLooks) {
       // เครื่องเก่าที่ไม่มี createImageBitmap ตรวจทั้งภาพ ซูมแล้วยังเล่นได้แต่ไม่ชัดขึ้น
       const canCrop = zoom > 1 && typeof createImageBitmap !== 'undefined';
       const region = regionOf(video, canCrop ? zoom : 1);
       const frame = canCrop ? await captureFrame(video, region) : video;
       try {
-        return { ...engine.detect(frame, timestamp), region };
+        return { ...engine.detect(frame, timestamp, readLooks), region };
       } catch (error) {
         await engine.fallBackToCpu();
         info.delegate = engine.delegate;

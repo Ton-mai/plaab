@@ -131,6 +131,11 @@ export class Game {
   private fire(): void {
     if (!this.running) return;
     const now = performance.now();
+    const hold = this.booth.hold?.(now);
+    if (hold) {
+      this.hud.say(hold);
+      return;
+    }
     switch (this.weapon.trigger(now)) {
       case 'cooldown':
       case 'reloading':
@@ -150,12 +155,15 @@ export class Game {
     this.sound.fire();
     this.beamUntil = now + CONFIG.fx.beamMs;
     this.hud.recoil();
-    this.show(outcome, now);
+    if (!outcome.damage) vibrate('fire');
+    if (outcome.text) this.report(outcome);
   }
 
-  private show({ text, tone, damage, sound }: ShotOutcome, now: number): void {
+  /** ผลของนัดที่ยิงไปแล้ว โหมดห้องเรียกเมื่อเจ้าของห้องตัดสินเสร็จ */
+  report({ text, tone, damage, sound, log }: ShotOutcome): void {
+    this.lastShot = log;
     this.hud.say(text, tone);
-    vibrate(damage ? 'hit' : 'fire');
+    if (damage) vibrate('hit');
     if (sound) this.sound[sound]();
     if (!damage) return;
     this.hud.hit(damage.zone);
@@ -163,13 +171,19 @@ export class Game {
       text: `-${damage.amount}`,
       color: damage.zone === 'head' ? COLORS.accent : COLORS.white,
       at: this.overlay.centre,
-      bornAt: now,
+      bornAt: performance.now(),
     });
+  }
+
+  /** เจ้าของห้องนับกระสุนได้ไม่ตรงกัน ยึดตามเจ้าของห้อง */
+  syncAmmo(ammo: number): void {
+    this.weapon.sync(ammo);
   }
 
   private reload(): void {
     if (!this.running || !this.weapon.reload(performance.now())) return;
     this.sound.reloadStart();
+    this.booth.reloaded?.();
   }
 
   // ---- วาด ----

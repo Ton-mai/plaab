@@ -2,14 +2,14 @@ import { CONFIG } from '../config';
 
 export type TriggerResult = 'fired' | 'cooldown' | 'empty' | 'reloading';
 
-/** สถานะปืน รับเวลาจากภายนอกทั้งหมด เฟส 3 เครื่องเจ้าของห้องจะใช้คลาสนี้ตัดสิน */
+/** สถานะปืน รับเวลาจากภายนอกทั้งหมด ในห้องหลายเครื่อง เจ้าของห้องใช้คลาสนี้ตัดสินด้วย */
 export class Weapon {
   private rounds: number;
   private readyAt = -Infinity;
   private reloadStart = 0;
   private reloadEnd: number | null = null;
 
-  constructor(private readonly cfg: typeof CONFIG.weapon = CONFIG.weapon) {
+  constructor(private readonly cfg: { magazine: number; cooldownMs: number; reloadMs: number } = CONFIG.weapon) {
     this.rounds = cfg.magazine;
   }
 
@@ -46,6 +46,11 @@ export class Weapon {
     this.reloadEnd = null;
     this.rounds = this.cfg.magazine;
     return true;
+  }
+
+  /** เจ้าของห้องนับได้ไม่ตรงกัน ให้ยึดตามนั้น */
+  sync(ammo: number): void {
+    this.rounds = ammo;
   }
 
   /** ความคืบหน้าการรีโหลด 0-1 */

@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import { distance } from './geometry';
 import { buildHitbox, type Hitbox } from './hitbox';
+import { blendLooks, lookSimilarity, type Look } from './look';
 import type { Pose } from './pose';
 
 export interface Track {
@@ -9,11 +10,14 @@ export interface Track {
   box: Hitbox;
   /** เวลาที่ถ่ายเฟรมล่าสุดที่เห็นคนนี้ */
   seenAt: number;
+  /** สีเสื้อเฉลี่ย และของเฟรมล่าสุด null ถ้าไม่ได้อ่านหรืออ่านไม่ได้ */
+  look: Look | null;
+  freshLook: Look | null;
 }
 
 /**
- * จับคู่คนในเฟรมใหม่กับคนเดิมจากตำแหน่งเท่านั้น
- * ถ้าสองคนเดินสวนกันอาจสลับกันได้ เฟส 2 จะใช้สีชุดช่วยแก้
+ * จับคู่คนในเฟรมใหม่กับคนเดิมจากตำแหน่ง
+ * ถ้ามีสีเสื้อมาด้วยจะช่วยกันสลับตัวตอนเดินสวนกัน
  */
 export class Tracker {
   private list: Track[] = [];
@@ -26,19 +30,21 @@ export class Tracker {
   }
 
   /** คืน id ของคนที่เพิ่งถูกลืม */
-  update(poses: readonly Pose[], capturedAt: number): number[] {
-    const found: { pose: Pose; box: Hitbox }[] = [];
-    for (const pose of poses) {
+  update(poses: readonly Pose[], capturedAt: number, looks: readonly (Look | null)[] = []): number[] {
+    const found: { pose: Pose; box: Hitbox; look: Look | null }[] = [];
+    for (const [i, pose] of poses.entries()) {
       const box = buildHitbox(pose);
       // ตัวตรวจจับอาจคืนคนเดียวกันมาสองครั้ง เก็บแค่ครั้งแรก
-      if (box && !found.some((f) => this.isSamePerson(f.box, box))) found.push({ pose, box });
+      if (box && !found.some((f) => this.isSamePerson(f.box, box))) found.push({ pose, box, look: looks[i] ?? null });
     }
 
     // จับคู่จากคู่ที่ใกล้ที่สุดก่อน ระยะวัดเป็นเท่าของขนาดตัว
     const pairs: { track: Track; index: number; cost: number }[] = [];
     for (const track of this.list) {
-      found.forEach(({ box }, index) => {
-        const cost = distance(track.box.center, box.center) / Math.max(track.box.size, box.size);
+      found.forEach(({ box, look }, index) => {
+        const same = track.look && look ? lookSimilarity(track.look, look) : 1;
+        if (same < this.cfg.minSameLook) return;
+        const cost = distance(track.box.center, box.center) / Math.max(track.box.size, box.size) + (1 - same) * this.cfg.lookWeight;
         if (cost <= this.cfg.maxJump) pairs.push({ track, index, cost });
       });
     }
@@ -53,11 +59,13 @@ export class Tracker {
       track.pose = blend(track.pose, found[index]!.pose, this.cfg.smoothing);
       track.box = buildHitbox(track.pose) ?? found[index]!.box;
       track.seenAt = capturedAt;
+      track.freshLook = found[index]!.look;
+      track.look = blendLooks(track.look, track.freshLook, this.cfg.lookSmoothing);
     }
 
-    found.forEach(({ pose, box }, index) => {
+    found.forEach(({ pose, box, look }, index) => {
       if (!usedFound.has(index)) {
-        this.list.push({ id: this.nextId++, pose, box, seenAt: capturedAt });
+        this.list.push({ id: this.nextId++, pose, box, seenAt: capturedAt, look, freshLook: look });
       }
     });
 

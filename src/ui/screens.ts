@@ -7,15 +7,15 @@ import type { CameraProblem } from '../vision/camera';
 import { ICONS, logo, TICKS } from './art';
 import { type ModePicture, modePictures } from './pictures';
 
-function screen(name: string, html: string): HTMLElement {
+export function screen(name: string, html: string): HTMLElement {
   const el = document.createElement('main');
   el.className = `screen screen-${name}`;
   el.innerHTML = html;
   return el;
 }
 
-const button = (root: HTMLElement, id: string) => root.querySelector<HTMLButtonElement>(`[data-id=${id}]`)!;
-const on = (root: HTMLElement, id: string, action: () => void) => button(root, id).addEventListener('click', action);
+export const button = (root: HTMLElement, id: string) => root.querySelector<HTMLButtonElement>(`[data-id=${id}]`)!;
+export const on = (root: HTMLElement, id: string, action: () => void) => button(root, id).addEventListener('click', action);
 
 // ---- หน้าเปิดเกม ----
 
@@ -211,13 +211,13 @@ export function homeScreen(gun: GunView | null, actions: HomeActions): HTMLEleme
 
 // ---- เลือกโหมด ----
 
-export function modesScreen(gun: GunView | null, onPractice: () => void, onDrones: () => void, onBack: () => void): HTMLElement {
+export function modesScreen(gun: GunView | null, onPractice: () => void, onDrones: () => void, onRooms: () => void, onBack: () => void): HTMLElement {
   const pictures = modePictures(gun);
-  const mode = (id: ModePicture, title: string, text: string, enabled = true) =>
-    `<button class="mode" data-id="${id}" type="button" ${enabled ? '' : 'disabled'}>
+  const mode = (id: ModePicture, title: string, text: string) =>
+    `<button class="mode" data-id="${id}" type="button">
        <span class="mode-picture">${pictures ? `<img src="${pictures[id]}" alt="" />` : ''}</span>
        <span class="mode-text"><strong>${title}</strong><span>${text}</span></span>
-       ${enabled ? `<span class="mode-go">${ICONS.go}</span>` : ''}</button>`;
+       <span class="mode-go">${ICONS.go}</span></button>`;
   const el = screen(
     'modes',
     `<header class="modes-head">
@@ -225,13 +225,14 @@ export function modesScreen(gun: GunView | null, onPractice: () => void, onDrone
        <h1>เลือกโหมด</h1>
      </header>
      <div class="modes">
-       ${mode('practice', 'ซ้อมกับเพื่อน', 'เล็งเพื่อนที่ยืนให้')}
+       ${mode('rooms', 'ห้องเพื่อน 2-4 คน', 'คนละเครื่อง คนสุดท้ายชนะ')}
        ${mode('drones', 'ยิงโดรน', 'เล่นคนเดียว หมุนตัวหาโดรน')}
-       ${mode('rooms', 'ห้องเพื่อน 2-4 คน', 'ยังไม่เปิดให้เล่น', false)}
+       ${mode('practice', 'ซ้อมกับเพื่อน', 'เครื่องเดียว เล็งเพื่อนที่ยืนให้')}
      </div>`,
   );
   on(el, 'practice', onPractice);
   on(el, 'drones', onDrones);
+  on(el, 'rooms', onRooms);
   on(el, 'back', onBack);
   return el;
 }
@@ -295,7 +296,8 @@ export const HELP_HTML = `<ol class="help">
   <li>วางเป้ากลางจอทับตัวเพื่อน เป้าเปลี่ยนสีเมื่อยิงโดนได้</li>
   <li>กดยิง ถ้าเป้าอยู่ไกลให้กดปุ่มเล็งค้างไว้เพื่อซูม ปล่อยแล้วกลับปกติ</li>
   <li>กระสุนหมดแล้วกดรีโหลด</li>
-  <li>โหมดยิงโดรนเล่นคนเดียวได้ หมุนเครื่องตามลูกศร ยิงที่ตาแรงกว่ายิงตัว</li></ol>`;
+  <li>ห้องเพื่อน: คนหนึ่งสร้างห้อง ที่เหลือใส่รหัส 4 ตัว เล่น 3 คนขึ้นไปให้เลือกสีเสื้อตัวเองก่อน</li>
+  <li>ยิงโดรน: หมุนเครื่องตามลูกศร ยิงที่ตาแรงกว่ายิงตัว</li></ol>`;
 
 export const HOME_SCREEN_HTML = `<p>iPhone ซ่อนแถบ Safari ให้เฉพาะเว็บที่เปิดจากหน้าจอโฮม</p>
 <ol class="help">

@@ -1,0 +1,215 @@
+import { CONFIG } from './config';
+import { coverTransform, videoRectToView, videoToView, zoomTransform, type CoverTransform } from './core/geometry';
+import { isCovered } from './core/identity';
+import { decodeLooks, type Look } from './core/look';
+import { DetectionPacer } from './core/pacer';
+import { decodePoses } from './core/pose';
+import { evaluateShot, type ShotResult, type ShotTarget } from './core/shooting';
+import { Tracker, type Track } from './core/tracker';
+import type { Overlay, OverlayTarget } from './ui/overlay';
+import type { Detector } from './vision/detector';
+
+/** ตรวจจับพลาดติดกันกี่ครั้งจึงบอกผู้เล่น */
+const FAILURES_BEFORE_NOTICE = 3;
+/** ไม่เห็นใครนานเท่านี้จึงขึ้นคำแนะนำ */
+const LONELY_MS = 1500;
+
+/** ใครอยู่ตรงนี้ โหมดซ้อมกับห้องหลายเครื่องตอบต่างกัน */
+export interface Person extends Pick<OverlayTarget, 'hp' | 'reviving'> {
+  id: number;
+  name?: string;
+  out: boolean;
+  unsure?: boolean;
+}
+
+export interface WatcherOptions {
+  /** อ่านสีเสื้อด้วยไหม */
+  readLooks: boolean;
+  personOf(track: Track, now: number): Person;
+  /** มีผลตรวจจับใหม่ */
+  onDetect?(tracks: readonly Track[], now: number): void;
+  onForget?(trackIds: number[]): void;
+}
+
+/** ตรวจจับและติดตามคนในภาพกล้อง ตัดสินว่าเป้าทับใคร ไม่รู้กติกาเลือด */
+export class PeopleWatcher {
+  private readonly tracker = new Tracker();
+  private readonly pacer: DetectionPacer;
+  private detecting = false;
+  private lastDetection = 0;
+  private detectionGap = 0;
+  private roundTrip = 0;
+  private failures = 0;
+  private lastPeopleAt = 0;
+  private zoom = 1;
+
+  constructor(
+    private readonly video: HTMLVideoElement,
+    private readonly view: Overlay,
+    private readonly detector: Detector,
+    private readonly options: WatcherOptions,
+  ) {
+    const { workerDuty, mainThreadDuty } = CONFIG.pacing;
+    this.pacer = new DetectionPacer(detector.info.thread === 'worker' ? workerDuty : mainThreadDuty);
+  }
+
+  start(now: number): void {
+    this.lastPeopleAt = now;
+  }
+
+  update(now: number, delta: number, zoom: number, aiming: boolean): void {
+    this.zoom = zoom;
+    this.pacer.onFrame(delta);
+    void this.maybeDetect(now, aiming);
+  }
+
+  private async maybeDetect(now: number, aiming: boolean): Promise<void> {
+    const { video } = this;
+    if (this.detecting || now - this.lastDetection < this.pacer.intervalMs) return;
+    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.videoWidth === 0) return;
+
+    this.detecting = true;
+    if (this.lastDetection > 0) {
+      const gap = now - this.lastDetection;
+      this.detectionGap = this.detectionGap ? this.detectionGap * 0.8 + gap * 0.2 : gap;
+    }
+    this.lastDetection = now;
+    try {
+      const { poses, looks, inferMs, region } = await this.detector.detect(video, now, aiming ? CONFIG.aim.zoom : 1, this.options.readLooks);
+      this.failures = 0;
+      this.pacer.onInference(inferMs);
+      const total = performance.now() - now;
+      this.roundTrip = this.roundTrip ? this.roundTrip * 0.8 + total * 0.2 : total;
+      const forgotten = this.tracker.update(decodePoses(poses, region), now, decodeLooks(looks));
+      if (forgotten.length > 0) this.options.onForget?.(forgotten);
+      this.options.onDetect?.(this.tracker.tracks, now);
+    } catch (error) {
+      this.failures += 1;
+      if (this.failures <= FAILURES_BEFORE_NOTICE) console.error('ตรวจจับไม่สำเร็จ', error);
+    } finally {
+      this.detecting = false;
+    }
+  }
+
+  // ---- ยิง ----
+
+  aimedAt(now: number): 'head' | 'body' | null {
+    const result = this.judge(now);
+    return result.hit ? result.zone : null;
+  }
+
+  /** สีเสื้อที่อ่านได้ชัดในผลล่าสุด ไม่รวมคนที่ถูกบัง */
+  clearLooks(now: number): { trackId: number; look: Look }[] {
+    const seen = this.tracker.tracks.filter((t) => t.seenAt === now);
+    const boxes = seen.map((t) => t.box);
+    return seen.flatMap((t) => (t.freshLook && !isCovered(t.box, boxes) ? [{ trackId: t.id, look: t.freshLook }] : []));
+  }
+
+  /** คนที่เห็นอยู่ตอนนี้ */
+  seen(now: number): { trackId: number }[] {
+    return this.tracker.tracks.filter((t) => now - t.seenAt <= this.maxAge()).map((t) => ({ trackId: t.id }));
+  }
+
+  judge(now: number): ShotResult {
+    return evaluateShot({
+      aim: this.view.centre,
+      targets: this.targets(now),
+      detectorReady: this.failures < FAILURES_BEFORE_NOTICE,
+      maxAgeMs: this.maxAge(),
+    });
+  }
+
+  /** เครื่องช้าได้ผลห่างกันกว่าปกติ จึงต้องยอมรับผลที่เก่าขึ้นตาม */
+  private maxAge(): number {
+    return Math.max(CONFIG.hit.maxAgeMs, 2 * this.pacer.intervalMs + this.pacer.inferMs);
+  }
+
+  private transform(): CoverTransform | null {
+    const base = coverTransform({ width: this.video.videoWidth, height: this.video.videoHeight }, this.view);
+    return base && zoomTransform(base, this.view, this.zoom);
+  }
+
+  private targets(now: number): (ShotTarget & { person: Person })[] {
+    const t = this.transform();
+    if (!t) return [];
+    return this.tracker.tracks.map((track) => ({ track, person: this.options.personOf(track, now) })).map(({ track: { box, seenAt }, person }) => ({
+      person,
+      id: person.id,
+      unsure: person.unsure ?? false,
+      head: box.head && videoRectToView(box.head, t),
+      body: box.body && videoRectToView(box.body, t),
+      size: box.size * t.scale,
+      ageMs: now - seenAt,
+      out: person.out,
+    }));
+  }
+
+  // ---- วาด ----
+
+  draw(now: number, overlay: Overlay, debug: boolean): void {
+    const aimed = this.judge(now);
+    const visible = this.targets(now).filter((t) => t.ageMs <= this.maxAge());
+    if (visible.length > 0) this.lastPeopleAt = now;
+    // วาดคนไกลก่อน คนใกล้จะได้อยู่บน
+    for (const t of visible.sort((a, b) => a.size - b.size)) {
+      const target: OverlayTarget = {
+        id: t.id,
+        head: t.head,
+        body: t.body,
+        hp: t.person.hp,
+        name: t.person.name,
+        unsure: t.unsure,
+        aimed: aimed.hit && aimed.targetId === t.id,
+        reviving: t.person.reviving,
+      };
+      if (debug) overlay.hitboxes(target);
+      overlay.target(target);
+    }
+    if (debug) this.drawSkeletons(now, overlay);
+  }
+
+  private drawSkeletons(now: number, overlay: Overlay): void {
+    const t = this.transform();
+    if (!t) return;
+    for (const track of this.tracker.tracks) {
+      if (now - track.seenAt > this.maxAge()) continue;
+      overlay.skeleton(track.pose.map((p) => ({ ...videoToView(p, t), visibility: p.visibility })));
+    }
+  }
+
+  notice(now: number): string {
+    if (this.failures >= FAILURES_BEFORE_NOTICE) return 'ตรวจจับคนไม่ได้ ออกแล้วเริ่มใหม่';
+    return now - this.lastPeopleAt > LONELY_MS ? 'ยังไม่เห็นคน ต้องเห็นไหล่และลำตัว' : '';
+  }
+
+  debugLines(now: number): string[] {
+    const { info } = this.detector;
+    const seen = this.tracker.tracks.filter((t) => now - t.seenAt <= this.maxAge());
+    const newest = Math.max(...seen.map((t) => t.seenAt));
+    return [
+      `ตรวจจับ ${this.detectionGap ? (1000 / this.detectionGap).toFixed(1) : '-'} ครั้ง/วิ เว้น ${this.pacer.intervalMs.toFixed(0)} ms`,
+      `โมเดล ${this.pacer.inferMs.toFixed(0)} ms รวมส่งภาพและรอ ${this.roundTrip.toFixed(0)} ms`,
+      `ทำงานบน ${info.thread} / ${info.delegate}`,
+      `เห็น ${seen.length} คน${seen.length ? ` ข้อมูลเก่า ${(now - newest).toFixed(0)} ms` : ''}`,
+    ];
+  }
+}
+
+/** คำอธิบายผลการยิงในแผงดีบัก */
+export function describeShot(r: ShotResult): string {
+  if (r.hit) return `โดน คน ${r.targetId} ${r.zone === 'head' ? 'หัว' : 'ลำตัว'} -${r.damage}`;
+  switch (r.reason) {
+    case 'detector-down':
+      return 'ไม่โดน: ตัวตรวจจับไม่ทำงาน';
+    case 'no-people':
+      return 'ไม่โดน: ไม่เห็นคนในภาพ';
+    case 'stale':
+      return `ไม่โดน: ข้อมูลเก่าเกินไป (${r.ageMs?.toFixed(0)} ms)`;
+    case 'outside':
+      return `ไม่โดน: เป้าอยู่นอกกรอบ คน ${r.targetId} ห่าง ${r.distance?.toFixed(0)} px`;
+    case 'already-out':
+      return `ไม่นับ: คน ${r.targetId} ออกแล้ว`;
+    case 'unsure':
+      return 'ไม่นับ: ไม่แน่ใจว่าเป็นใคร';
+  }
+}

@@ -1,6 +1,8 @@
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
 import { CONFIG } from '../config';
-import { POSE_POINTS, POSE_STRIDE } from '../core/pose';
+import { encodeLooks } from '../core/look';
+import { decodePoses, POSE_POINTS, POSE_STRIDE } from '../core/pose';
+import { LookReader } from './look-reader';
 
 export type Delegate = 'GPU' | 'CPU';
 
@@ -15,12 +17,15 @@ export interface EngineOptions {
 
 export interface EngineResult {
   poses: Float32Array<ArrayBuffer>;
+  /** สีเสื้อของแต่ละคนตามลำดับเดียวกับ poses ว่างถ้าไม่ได้ขอ */
+  looks: Float32Array<ArrayBuffer>;
   inferMs: number;
 }
 
 /** ครอบ PoseLandmarker ใช้ร่วมกันทั้งใน worker และ main thread */
 export class PoseEngine {
   private lastTimestamp = 0;
+  private reader: LookReader | null = null;
 
   private constructor(
     private landmarker: PoseLandmarker,
@@ -45,7 +50,7 @@ export class PoseEngine {
     throw lastError;
   }
 
-  detect(frame: ImageBitmap | HTMLVideoElement | OffscreenCanvas, timestamp: number): EngineResult {
+  detect(frame: ImageBitmap | HTMLVideoElement | OffscreenCanvas, timestamp: number, readLooks = false): EngineResult {
     // โหมด VIDEO บังคับให้เวลาเดินหน้าเสมอ
     this.lastTimestamp = Math.max(this.lastTimestamp + 1, timestamp);
     const started = performance.now();
@@ -59,7 +64,13 @@ export class PoseEngine {
         poses[i++] = p.visibility;
       }
     }
-    return { poses, inferMs: performance.now() - started };
+    return { poses, looks: readLooks ? this.looksOf(frame, poses) : new Float32Array(0), inferMs: performance.now() - started };
+  }
+
+  private looksOf(frame: ImageBitmap | HTMLVideoElement | OffscreenCanvas, poses: Float32Array): Float32Array<ArrayBuffer> {
+    this.reader ??= new LookReader();
+    const [width, height] = 'videoWidth' in frame ? [frame.videoWidth, frame.videoHeight] : [frame.width, frame.height];
+    return encodeLooks(this.reader.read(frame, decodePoses(poses, { x: 0, y: 0, width, height })));
   }
 
   /** GPU ของบางเครื่องพังกลางทาง สลับไป CPU คืน false ถ้าใช้ CPU อยู่แล้ว */

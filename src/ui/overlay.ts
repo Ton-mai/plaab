@@ -13,6 +13,10 @@ export interface OverlayTarget {
   head: Rect | null;
   body: Rect | null;
   hp: number;
+  /** ชื่อผู้เล่นในห้อง */
+  name?: string | undefined;
+  /** เห็นคน แต่ยังไม่รู้ว่าเป็นใคร ไม่มีหลอดเลือด */
+  unsure?: boolean;
   /** เป้ากำลังทับคนนี้ */
   aimed: boolean;
   /** 0-1 เวลาที่เหลือก่อนกลับมาเล่น มีค่าเฉพาะตอนเลือดหมด */
@@ -65,13 +69,17 @@ export class Overlay {
   target(t: OverlayTarget): void {
     const top = t.head ?? t.body;
     if (!top) return;
+    if (t.unsure) {
+      this.label('?', top.x + top.width / 2, Math.max(40, top.y - 12), 'center', 22);
+      return;
+    }
     const out = t.reviving !== null;
     this.health(
       top.x + top.width / 2,
       top.y - 22,
       (t.body ?? top).width,
       t.reviving ?? t.hp / CONFIG.damage.maxHp,
-      out ? 'ออก' : String(t.hp),
+      [t.name, out ? 'ออก' : String(t.hp)].filter(Boolean).join('  '),
     );
   }
 
