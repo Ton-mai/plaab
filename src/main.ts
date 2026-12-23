@@ -23,6 +23,7 @@ import {
 } from './ui/screens';
 import { askCameraPermission, Camera, CameraError } from './vision/camera';
 import { createDetector, type Detector } from './vision/detector';
+import { hasCompass } from './vision/body-sense';
 import { askMotionPermission } from './vision/motion';
 import { installNetworkGuard } from './vision/network-guard';
 
@@ -172,6 +173,7 @@ const rooms = new RoomFlow(gun, {
   openGame: async (room, retry, leave) => (await openSession((hud, overlay, say) => openRoom(room, hud, overlay, say), CAMERA_BOOTH_HELP, retry, leave)) as RoomBooth | null,
   closeGame: endSession,
   keepAwake: () => void keepAwake(),
+  askSensors: () => askMotionPermission().then(() => hasCompass()),
   touched: () => {
     sound.unlock();
     void enterLandscape();

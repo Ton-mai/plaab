@@ -1,9 +1,9 @@
 import type { DataConnection, Peer } from 'peerjs';
 import { CONFIG } from '../config';
-import { Match, type JoinRefusal, type MatchEvent, type Snapshot } from '../core/match';
+import { Match, type JoinRefusal, type MatchEvent, type Phase, type Snapshot } from '../core/match';
 import { parseToGuest, parseToHost, PROTOCOL, type ToGuest, type ToHost } from '../core/messages';
 import { newRoomCode } from '../core/room-code';
-import type { Shirt } from '../core/shirts';
+import type { Sense } from '../core/recognizer';
 import type { Zone } from '../core/shooting';
 
 export type JoinProblem = JoinRefusal | 'version' | 'not-found' | 'network' | 'unsupported';
@@ -21,6 +21,8 @@ export interface RoomListener {
   /** สถานะห้องหรือสถานะการเชื่อมต่อเปลี่ยน */
   changed(): void;
   event(event: MatchEvent): void;
+  /** เซนเซอร์ของเพื่อนคนหนึ่ง */
+  sense(id: number, sense: Sense): void;
   /** ห้องปิด: เจ้าของห้องกดออก หรือหลุดนานจนเลิกรอ */
   closed(reason: 'host-left' | 'lost'): void;
 }
@@ -36,12 +38,16 @@ export interface Room {
   /** false คือหลุดอยู่ กำลังต่อใหม่ */
   readonly connected: boolean;
   listener: RoomListener | null;
-  setShirt(shirt: Shirt): void;
+  /** เครื่องนี้มีเซนเซอร์บอกทิศที่ใช้ได้ไหม */
+  setCompass(works: boolean): void;
+  tellSense(sense: Sense): void;
   start(): void;
-  fire(target: number | null, zone: Zone): void;
+  fire(shot: number, target: number | null, zone: Zone): void;
+  /** นัดที่ยิงไปแล้วเพิ่งรู้ว่าโดนใคร */
+  claim(shot: number, target: number, zone: Zone): void;
   reload(): void;
-  /** กล้องเครื่องนี้พร้อมแล้ว */
-  ready(): void;
+  /** เครื่องนี้ทำขั้นนั้นเสร็จแล้ว */
+  ready(phase: Phase): void;
   leave(): void;
 }
 
@@ -117,17 +123,26 @@ class HostRoom implements Room {
     this.timer = setInterval(() => this.tick(), 100);
   }
 
-  setShirt(shirt: Shirt): void {
-    this.match.setShirt(this.me, shirt);
+  setCompass(works: boolean): void {
+    this.match.setCompass(this.me, works);
     this.publish();
+  }
+
+  tellSense(sense: Sense): void {
+    this.broadcast({ type: 'sense', id: this.me, sense });
   }
 
   start(): void {
     if (this.match.start(performance.now())) this.publish();
   }
 
-  fire(target: number | null, zone: Zone): void {
-    this.match.fire(this.me, target, zone, performance.now());
+  fire(shot: number, target: number | null, zone: Zone): void {
+    this.match.fire(this.me, shot, target, zone, performance.now());
+    this.publish();
+  }
+
+  claim(shot: number, target: number, zone: Zone): void {
+    this.match.claim(this.me, shot, target, zone, performance.now());
     this.publish();
   }
 
@@ -135,8 +150,8 @@ class HostRoom implements Room {
     this.match.reload(this.me, performance.now());
   }
 
-  ready(): void {
-    this.match.ready(this.me, performance.now());
+  ready(phase: Phase): void {
+    this.match.ready(this.me, phase, performance.now());
     this.publish();
   }
 
@@ -183,17 +198,25 @@ class HostRoom implements Room {
     const now = performance.now();
     guest.heardAt = now;
     switch (message.type) {
-      case 'shirt':
-        this.match.setShirt(id, message.shirt);
+      case 'compass':
+        this.match.setCompass(id, message.works);
+        break;
+      case 'sense':
+        // ส่งต่อทันที ไม่ต้องส่งสถานะห้องตาม
+        for (const [other, { conn: to }] of this.guests) if (other !== id) send(to, { type: 'sense', id, sense: message.sense });
+        this.listener?.sense(id, message.sense);
+        return;
+      case 'claim':
+        this.match.claim(id, message.shot, message.target, message.zone, now);
         break;
       case 'fire':
-        this.match.fire(id, message.target, message.zone, now);
+        this.match.fire(id, message.shot, message.target, message.zone, now);
         break;
       case 'reload':
         this.match.reload(id, now);
         return;
       case 'ready':
-        this.match.ready(id, now);
+        this.match.ready(id, message.phase, now);
         break;
       case 'leave':
         this.match.leave(id);
@@ -295,6 +318,7 @@ class GuestRoom implements Room {
   private timer: ReturnType<typeof setInterval> | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private over = false;
+  private compass = false;
 
   constructor(
     private readonly peer: Peer,
@@ -340,6 +364,7 @@ class GuestRoom implements Room {
           this.conn = current;
           this.connected = true;
           this.beat();
+          this.tell({ type: 'compass', works: this.compass });
           this.receive(message);
           return finish();
         }
@@ -353,22 +378,31 @@ class GuestRoom implements Room {
     });
   }
 
-  setShirt(shirt: Shirt): void {
-    this.tell({ type: 'shirt', shirt });
+  setCompass(works: boolean): void {
+    this.compass = works;
+    this.tell({ type: 'compass', works });
+  }
+
+  tellSense(sense: Sense): void {
+    this.tell({ type: 'sense', sense });
   }
 
   start(): void {}
 
-  fire(target: number | null, zone: Zone): void {
-    this.tell({ type: 'fire', target, zone });
+  fire(shot: number, target: number | null, zone: Zone): void {
+    this.tell({ type: 'fire', shot, target, zone });
+  }
+
+  claim(shot: number, target: number, zone: Zone): void {
+    this.tell({ type: 'claim', shot, target, zone });
   }
 
   reload(): void {
     this.tell({ type: 'reload' });
   }
 
-  ready(): void {
-    this.tell({ type: 'ready' });
+  ready(phase: Phase): void {
+    this.tell({ type: 'ready', phase });
   }
 
   leave(): void {
@@ -383,6 +417,7 @@ class GuestRoom implements Room {
       this.startsAt = performance.now() + message.state.startsInMs;
       this.listener?.changed();
     } else if (message.type === 'event') this.listener?.event(message.event);
+    else if (message.type === 'sense') this.listener?.sense(message.id, message.sense);
     else if (message.type === 'closed') this.close('host-left');
   }
 

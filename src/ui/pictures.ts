@@ -1,24 +1,29 @@
 import * as THREE from 'three';
 import { buildDrone, DRONE_COLORS } from '../drone/model';
-import { SHIRTS, type Shirt } from '../core/shirts';
 import type { GunView } from '../gun/view';
 import { buildFigure } from '../three/figure';
 
 export type ModePicture = 'practice' | 'drones' | 'rooms';
 
-const players = new Map<Shirt | null, string>();
+/** สีประจำที่นั่งในห้อง ใช้กับหุ่นและแถบชื่อ ไม่เกี่ยวกับการระบุตัว */
+export const SEATS = [
+  { color: '#e9ebee', light: '#ff5314' },
+  { color: '#ff4d0d', light: '#ffffff' },
+  { color: '#3a3f45', light: '#ff5314' },
+  { color: '#8b939b', light: '#ffffff' },
+] as const;
 
-/** หุ่นใส่เสื้อสีที่เลือก สำหรับที่นั่งในห้องรอ */
-export function playerPicture(gun: GunView | null, shirt: Shirt | null): string | null {
+const players: string[] = [];
+
+/** หุ่นประจำที่นั่งในห้องรอ */
+export function playerPicture(gun: GunView | null, seat: number): string | null {
   if (!gun) return null;
-  let picture = players.get(shirt);
-  if (!picture) {
-    const figure = buildFigure(shirt ? SHIRTS[shirt].shades[0] : '#aeb5bb', shirt === 'orange' || shirt === 'red' ? '#ffffff' : '#ff5314');
+  const { color, light } = SEATS[seat % SEATS.length]!;
+  return (players[seat] ??= (() => {
+    const figure = buildFigure(color, light);
     figure.rotation.y = -0.3;
-    picture = gun.photo(new THREE.Group().add(figure), [0, 0.42, 2.2], [0, 0.4, 0]);
-    players.set(shirt, picture);
-  }
-  return picture;
+    return gun.photo(new THREE.Group().add(figure), [0, 0.42, 2.2], [0, 0.4, 0]);
+  })());
 }
 
 let cached: Record<ModePicture, string> | null = null;

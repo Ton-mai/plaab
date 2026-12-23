@@ -33,7 +33,7 @@ export type MissReason =
 
 export type ShotResult =
   | { hit: true; targetId: number; zone: Zone; damage: number }
-  | { hit: false; reason: MissReason; targetId?: number; distance?: number; ageMs?: number };
+  | { hit: false; reason: MissReason; targetId?: number; zone?: Zone; distance?: number; ageMs?: number };
 
 export interface ShotInput {
   aim: Point;
@@ -72,9 +72,9 @@ export function evaluateShot(input: ShotInput): ShotResult {
       : { hit: false, reason: 'no-people' };
   }
 
-  if (front.unsure) return { hit: false, reason: 'unsure', targetId: front.id };
-  if (front.out) return { hit: false, reason: 'already-out', targetId: front.id };
   const zone = zoneAt(front, aim)!;
+  if (front.unsure) return { hit: false, reason: 'unsure', targetId: front.id, zone };
+  if (front.out) return { hit: false, reason: 'already-out', targetId: front.id };
   return { hit: true, targetId: front.id, zone, damage: CONFIG.damage[zone] };
 }
 

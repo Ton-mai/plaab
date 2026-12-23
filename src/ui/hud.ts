@@ -1,6 +1,5 @@
 import { CONFIG } from '../config';
 import type { GunView } from '../gun/view';
-import { SHIRTS, type Shirt } from '../core/shirts';
 import { ammoRing, crosshair, ICONS, ringDash, rotateIcon } from './art';
 
 export interface HudState {
@@ -14,7 +13,7 @@ export interface HudState {
 /** ผู้เล่นคนอื่นในห้อง */
 export interface SquadMate {
   name: string;
-  shirt: Shirt | null;
+  color: string;
   hp: number;
   online: boolean;
 }
@@ -139,7 +138,7 @@ export class Hud {
         const row = document.createElement('li');
         row.classList.toggle('out', mate.hp <= 0);
         row.style.setProperty('--hp', String(mate.hp / maxHp));
-        row.style.setProperty('--shirt', mate.shirt ? SHIRTS[mate.shirt].shades[0] : '#8b949c');
+        row.style.setProperty('--seat', mate.color);
         const name = document.createElement('span');
         name.textContent = mate.name;
         const state = document.createElement('b');
@@ -156,11 +155,19 @@ export class Hud {
     if (key === this.shownBanner) return;
     this.shownBanner = key;
     this.banner.hidden = main === '';
+    this.banner.classList.toggle('long', main.length > 10);
     this.banner.querySelector('strong')!.textContent = main;
     this.banner.querySelector('span')!.textContent = detail;
     if (main && !this.reducedMotion.matches) {
       this.banner.animate([{ transform: 'translate(-50%, -50%) scale(1.25)', opacity: 0.4 }, { transform: 'translate(-50%, -50%)', opacity: 1 }], { duration: 160, easing: 'ease-out' });
     }
+  }
+
+  /** เปลี่ยนคำบนปุ่มยิงตอนที่ปุ่มทำหน้าที่อื่น */
+  setFireLabel(text: string): void {
+    const label = this.fireButton.querySelector('.fire-core')!;
+    if (label.textContent !== text) label.textContent = text;
+    this.fireButton.classList.toggle('long', text.length > 4);
   }
 
   /** จอแดงแวบเดียวเมื่อเราโดนยิง */

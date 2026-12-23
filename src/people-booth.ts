@@ -13,7 +13,6 @@ export class PeopleBooth implements Booth {
 
   constructor(video: HTMLVideoElement, view: Overlay, detector: Detector) {
     this.watcher = new PeopleWatcher(video, view, detector, {
-      readLooks: false,
       personOf: ({ id }, now) => {
         const reviveAt = this.reviveAt.get(id);
         return {

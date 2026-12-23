@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../src/config';
+import { afterTurn } from '../src/core/geometry';
 import { HealthBook } from '../src/core/health';
 import { DetectionPacer } from '../src/core/pacer';
 import { Tracker } from '../src/core/tracker';
@@ -142,5 +143,49 @@ describe('DetectionPacer', () => {
     const p = new DetectionPacer(0.8);
     for (let i = 0; i < 300; i++) p.onFrame(33.4);
     expect(p.intervalMs).toBe(50);
+  });
+});
+
+describe('ติดตามคนตอนหันกล้อง', () => {
+  const lens = { focalPx: 985, centre: { x: 640, y: 360 } };
+  const looking = (deg: number) => ({ gaze: { yaw: (deg * Math.PI) / 180, tilt: 0 }, lens });
+
+  it('หันซ้าย ของในภาพเลื่อนไปทางขวา เงยขึ้น ของเลื่อนลง', () => {
+    const from = { yaw: 0, tilt: 0 };
+    const p = afterTurn({ x: 640, y: 360 }, from, { yaw: 0.1, tilt: 0.05 }, lens);
+    expect(p.x).toBeCloseTo(640 + 985 * Math.tan(0.1));
+    expect(p.y).toBeCloseTo(360 + 985 * Math.tan(0.05));
+    expect(afterTurn(p, { yaw: 0.1, tilt: 0.05 }, from, lens).x).toBeCloseTo(640);
+  });
+  it('หันเร็วจนคนใหม่มาอยู่กลางจอแทน ต้องไม่ใช่คนเดิม', () => {
+    const tracker = new Tracker();
+    tracker.update([standingPose(640)], 0, [], looking(0));
+    const first = tracker.tracks[0]!.id;
+    // หันขวา 25 องศา คนเดิมเลื่อนไปซ้าย 459 px คนใหม่อยู่กลางจอ
+    tracker.update([standingPose(640), standingPose(181)], 300, [], looking(-25));
+    const at = (x: number) => tracker.tracks.find((t) => Math.abs(t.box.center.x - x) < 30)?.id;
+    expect(at(181)).toBe(first);
+    expect(at(640)).not.toBe(first);
+  });
+  it('เห็นชัดต่อเนื่องแทบไม่สงสัยว่าสลับตัว แต่คนที่โผล่ตรงที่อีกคนหายไปต้องสงสัย', () => {
+    const tracker = new Tracker();
+    tracker.update([standingPose(500), standingPose(900)], 0);
+    const [a, b] = tracker.tracks.map((t) => t.id) as [number, number];
+    const weight = (track: number, from: number) => tracker.tracks.find((t) => t.id === track)!.origins.find((o) => o.trackId === from)?.weight ?? 0;
+    tracker.update([standingPose(510), standingPose(890)], 100);
+    expect(weight(a, a)).toBeGreaterThan(0.95);
+    expect(weight(a, b)).toBeLessThan(0.01);
+    // เดินเข้าหากันจนเหลือให้เห็นคนเดียวตรงกลาง
+    for (let i = 1; i <= 6; i++) tracker.update([standingPose(510 + i * 26), standingPose(890 - i * 26)], 100 + i * 100);
+    tracker.update([standingPose(700)], 1000);
+    const [seen] = tracker.tracks.filter((t) => t.seenAt === 1000);
+    expect(Math.min(weight(seen!.id, a), weight(seen!.id, b))).toBeGreaterThan(0.2);
+  });
+  it('ไม่มีเซนเซอร์ก็ยังติดตามจากตำแหน่งเดิม', () => {
+    const tracker = new Tracker();
+    tracker.update([standingPose(640)], 0);
+    const id = tracker.tracks[0]!.id;
+    tracker.update([standingPose(660)], 100);
+    expect(tracker.tracks.map((t) => t.id)).toEqual([id]);
   });
 });

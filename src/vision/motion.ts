@@ -9,7 +9,8 @@ type Permission = { requestPermission?: () => Promise<'granted' | 'denied'> };
  */
 export async function askMotionPermission(): Promise<void> {
   try {
-    await (window.DeviceOrientationEvent as unknown as Permission | undefined)?.requestPermission?.();
+    // เรียกทั้งคู่ก่อน await iPhone ถามผู้เล่นครั้งเดียว
+    await Promise.all([window.DeviceOrientationEvent, window.DeviceMotionEvent].map((e) => (e as unknown as Permission | undefined)?.requestPermission?.()));
   } catch (error) {
     console.warn('ขอใช้เซนเซอร์หมุนเครื่องไม่ได้', error);
   }
@@ -37,7 +38,7 @@ export class Motion {
   }
 }
 
-function screenAngle(): number {
+export function screenAngle(): number {
   // iPhone รุ่นเก่ามีแค่ window.orientation
   const legacy = (window as { orientation?: unknown }).orientation;
   return typeof legacy === 'number' ? legacy : (screen.orientation?.angle ?? 0);

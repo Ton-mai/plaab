@@ -1,11 +1,11 @@
 import { CONFIG } from './config';
 import { coverTransform, videoRectToView, videoToView, zoomTransform, type CoverTransform } from './core/geometry';
-import { isCovered } from './core/identity';
-import { decodeLooks, type Look } from './core/look';
 import { DetectionPacer } from './core/pacer';
+import type { Gaze, Rect } from './core/geometry';
+import { focalLength } from './core/orientation';
 import { decodePoses } from './core/pose';
 import { evaluateShot, type ShotResult, type ShotTarget } from './core/shooting';
-import { Tracker, type Track } from './core/tracker';
+import { carried, Tracker, type Camera, type Track } from './core/tracker';
 import type { Overlay, OverlayTarget } from './ui/overlay';
 import type { Detector } from './vision/detector';
 
@@ -23,12 +23,12 @@ export interface Person extends Pick<OverlayTarget, 'hp' | 'reviving'> {
 }
 
 export interface WatcherOptions {
-  /** อ่านสีเสื้อด้วยไหม */
-  readLooks: boolean;
   personOf(track: Track, now: number): Person;
-  /** มีผลตรวจจับใหม่ */
-  onDetect?(tracks: readonly Track[], now: number): void;
+  /** มีผลตรวจจับใหม่ จากภาพส่วน region ที่ถ่ายตอน capturedAt */
+  onDetect?(tracks: readonly Track[], capturedAt: number, region: Rect): void;
   onForget?(trackIds: number[]): void;
+  /** กล้องหันไปทางไหน ณ เวลานั้น ใช้เลื่อนกรอบตามตอนหันกล้อง null คือไม่มีเซนเซอร์ */
+  gazeAt?(time: number): Gaze | null;
 }
 
 /** ตรวจจับและติดตามคนในภาพกล้อง ตัดสินว่าเป้าทับใคร ไม่รู้กติกาเลือด */
@@ -75,14 +75,14 @@ export class PeopleWatcher {
     }
     this.lastDetection = now;
     try {
-      const { poses, looks, inferMs, region } = await this.detector.detect(video, now, aiming ? CONFIG.aim.zoom : 1, this.options.readLooks);
+      const { poses, turns, inferMs, region } = await this.detector.detect(video, now, aiming ? CONFIG.aim.zoom : 1);
       this.failures = 0;
       this.pacer.onInference(inferMs);
       const total = performance.now() - now;
       this.roundTrip = this.roundTrip ? this.roundTrip * 0.8 + total * 0.2 : total;
-      const forgotten = this.tracker.update(decodePoses(poses, region), now, decodeLooks(looks));
+      const forgotten = this.tracker.update(decodePoses(poses, region), now, [...turns], this.camera(now));
       if (forgotten.length > 0) this.options.onForget?.(forgotten);
-      this.options.onDetect?.(this.tracker.tracks, now);
+      this.options.onDetect?.(this.tracker.tracks, now, region);
     } catch (error) {
       this.failures += 1;
       if (this.failures <= FAILURES_BEFORE_NOTICE) console.error('ตรวจจับไม่สำเร็จ', error);
@@ -96,13 +96,6 @@ export class PeopleWatcher {
   aimedAt(now: number): 'head' | 'body' | null {
     const result = this.judge(now);
     return result.hit ? result.zone : null;
-  }
-
-  /** สีเสื้อที่อ่านได้ชัดในผลล่าสุด ไม่รวมคนที่ถูกบัง */
-  clearLooks(now: number): { trackId: number; look: Look }[] {
-    const seen = this.tracker.tracks.filter((t) => t.seenAt === now);
-    const boxes = seen.map((t) => t.box);
-    return seen.flatMap((t) => (t.freshLook && !isCovered(t.box, boxes) ? [{ trackId: t.id, look: t.freshLook }] : []));
   }
 
   /** คนที่เห็นอยู่ตอนนี้ */
@@ -124,6 +117,15 @@ export class PeopleWatcher {
     return Math.max(CONFIG.hit.maxAgeMs, 2 * this.pacer.intervalMs + this.pacer.inferMs);
   }
 
+  /** ภาพช้ากว่าเซนเซอร์เล็กน้อย จึงใช้ทิศย้อนหลังให้ตรงกับภาพ */
+  private camera(now: number): Camera {
+    const { videoWidth: width, videoHeight: height } = this.video;
+    return {
+      gaze: this.options.gazeAt?.(now - CONFIG.recognition.cameraLagMs) ?? null,
+      lens: { focalPx: focalLength({ width, height }, CONFIG.camera.longSideFov), centre: { x: width / 2, y: height / 2 } },
+    };
+  }
+
   private transform(): CoverTransform | null {
     const base = coverTransform({ width: this.video.videoWidth, height: this.video.videoHeight }, this.view);
     return base && zoomTransform(base, this.view, this.zoom);
@@ -132,7 +134,8 @@ export class PeopleWatcher {
   private targets(now: number): (ShotTarget & { person: Person })[] {
     const t = this.transform();
     if (!t) return [];
-    return this.tracker.tracks.map((track) => ({ track, person: this.options.personOf(track, now) })).map(({ track: { box, seenAt }, person }) => ({
+    const camera = this.camera(now);
+    return this.tracker.tracks.map((track) => ({ box: carried(track, camera).box, seenAt: track.seenAt, person: this.options.personOf(track, now) })).map(({ box, seenAt, person }) => ({
       person,
       id: person.id,
       unsure: person.unsure ?? false,
@@ -171,9 +174,10 @@ export class PeopleWatcher {
   private drawSkeletons(now: number, overlay: Overlay): void {
     const t = this.transform();
     if (!t) return;
+    const camera = this.camera(now);
     for (const track of this.tracker.tracks) {
       if (now - track.seenAt > this.maxAge()) continue;
-      overlay.skeleton(track.pose.map((p) => ({ ...videoToView(p, t), visibility: p.visibility })));
+      overlay.skeleton(carried(track, camera).pose.map((p) => ({ ...videoToView(p, t), visibility: p.visibility })));
     }
   }
 

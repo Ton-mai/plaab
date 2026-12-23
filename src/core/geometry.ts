@@ -95,3 +95,32 @@ export function distance(a: Point, b: Point): number {
 export function midpoint(a: Point, b: Point): Point {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 }
+
+/** มุมที่สั้นที่สุดระหว่างสองทิศ เรเดียน */
+export function turnBetween(a: number, b: number): number {
+  const d = (a - b) % (2 * Math.PI);
+  return d > Math.PI ? d - 2 * Math.PI : d < -Math.PI ? d + 2 * Math.PI : d;
+}
+
+/** กล้องหันไปทางไหน เรเดียน yaw บวกคือซ้าย tilt บวกคือเงย */
+export interface Gaze {
+  yaw: number;
+  tilt: number;
+}
+
+export interface Lens {
+  focalPx: number;
+  centre: Point;
+}
+
+/** ของที่อยู่ตรงจุด p ตอนกล้องหันแบบ from จะไปอยู่ตรงไหนในภาพเมื่อกล้องหันแบบ to */
+export function afterTurn(p: Point, from: Gaze, to: Gaze, { focalPx, centre }: Lens): Point {
+  const shift = (offset: number, turn: number) => {
+    const angle = Math.atan(offset / focalPx) + turn;
+    return focalPx * Math.tan(Math.max(-1.45, Math.min(1.45, angle)));
+  };
+  return {
+    x: centre.x + shift(p.x - centre.x, turnBetween(to.yaw, from.yaw)),
+    y: centre.y + shift(p.y - centre.y, to.tilt - from.tilt),
+  };
+}

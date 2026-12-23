@@ -21,6 +21,8 @@ export interface Booth {
   /** เป้ากลางจอทับอะไรอยู่ */
   aimedAt(now: number): 'head' | 'body' | null;
   shoot(now: number): ShotOutcome;
+  /** ปุ่มยิงกำลังทำหน้าที่อื่น คืน true ถ้ารับการกดนี้ไปแล้ว */
+  press?(now: number): boolean;
   /** ตอนนี้ยิงไม่ได้เพราะอะไร ว่างคือยิงได้ */
   hold?(now: number): string;
   /** ผู้เล่นเริ่มรีโหลด */

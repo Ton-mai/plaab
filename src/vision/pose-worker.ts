@@ -23,8 +23,8 @@ self.addEventListener('message', async ({ data }: MessageEvent<ToWorker>) => {
 
   try {
     if (!engine) throw new Error('ตัวตรวจจับยังไม่พร้อม');
-    const { poses, looks, inferMs } = engine.detect(data.bitmap, data.timestamp, data.readLooks);
-    send({ type: 'result', poses, looks, inferMs, delegate: engine.delegate }, [poses.buffer, looks.buffer]);
+    const { poses, turns, inferMs } = engine.detect(data.bitmap, data.timestamp);
+    send({ type: 'result', poses, turns, inferMs, delegate: engine.delegate }, [poses.buffer, turns.buffer]);
   } catch (error) {
     // หลักส่งทีละเฟรมและรอคำตอบ จึงสลับไป CPU ตรงนี้ได้โดยไม่มีเฟรมอื่นแทรก
     const switched = await engine?.fallBackToCpu().catch(() => false);

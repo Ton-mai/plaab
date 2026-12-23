@@ -1,18 +1,18 @@
 import { CONFIG } from '../config';
-import type { Shirt } from './shirts';
 import type { Zone } from './shooting';
 import { Weapon } from './weapon';
 
-/** loading: รอทุกเครื่องเปิดกล้อง จะได้เริ่มพร้อมกัน */
-export type Phase = 'lobby' | 'loading' | 'countdown' | 'playing';
+/** loading: รอทุกเครื่องเปิดกล้อง aligning: รอทุกคนตั้งทิศกลางให้ตรงกัน (3 คนขึ้นไป) */
+export type Phase = 'lobby' | 'loading' | 'aligning' | 'countdown' | 'playing';
 
 export interface PlayerView {
   id: number;
   name: string;
-  shirt: Shirt | null;
+  /** เครื่องบอกทิศได้ จำเป็นเมื่อเล่น 3 คนขึ้นไป */
+  compass: boolean;
   hp: number;
   online: boolean;
-  /** เปิดกล้องเสร็จแล้วในรอบนี้ */
+  /** เปิดกล้องหรือตั้งทิศเสร็จแล้ว แล้วแต่ขั้น */
   ready: boolean;
 }
 
@@ -34,12 +34,14 @@ export type MatchEvent =
   | { type: 'rejected'; by: number; ammo: number };
 
 export type JoinRefusal = 'full' | 'playing';
-export type StartProblem = 'few' | 'shirts' | null;
+export type StartProblem = 'few' | 'compass' | null;
 
 interface Player extends PlayerView {
   /** กุญแจกลับเข้าห้องหลังหลุด รู้เฉพาะเจ้าตัวกับเจ้าของห้อง */
   token: string;
   weapon: Weapon;
+  /** นัดที่ยิงแล้วแต่เครื่องคนยิงยังไม่รู้ว่าโดนใคร: เลขนัดกับเวลายิง */
+  open: Map<number, number>;
   offlineSince: number;
   left: boolean;
 }
@@ -67,14 +69,14 @@ export class Match {
     if (this.players.length >= this.cfg.maxPlayers) return { refused: 'full' };
     const id = this.nextId++;
     this.players.push({
-      id, token, name: this.freeName(name, id), shirt: null, hp: CONFIG.damage.maxHp, online: true, ready: false, weapon: this.newWeapon(), offlineSince: now, left: false,
+      id, token, name: this.freeName(name, id), compass: false, hp: CONFIG.damage.maxHp, online: true, ready: false, weapon: this.newWeapon(), open: new Map(), offlineSince: now, left: false,
     });
     return { id };
   }
 
-  setShirt(id: number, shirt: Shirt): void {
+  setCompass(id: number, works: boolean): void {
     const p = this.find(id);
-    if (p && this.phase === 'lobby') p.shirt = shirt;
+    if (p) p.compass = works;
   }
 
   setOffline(id: number, now: number): void {
@@ -106,6 +108,7 @@ export class Match {
       p.hp = CONFIG.damage.maxHp;
       p.weapon = this.newWeapon();
       p.ready = false;
+      p.open.clear();
     }
     this.round += 1;
     this.winner = null;
@@ -114,16 +117,19 @@ export class Match {
     return true;
   }
 
-  /** เครื่องนี้เปิดกล้องเสร็จแล้ว ครบทุกคนจึงเริ่มนับถอยหลัง */
-  ready(id: number, now: number): void {
+  /** เครื่องนี้ทำขั้นนั้นเสร็จแล้ว ครบทุกคนจึงไปต่อ */
+  ready(id: number, phase: Phase, now: number): void {
     const p = this.find(id);
-    if (!p || this.phase !== 'loading') return;
+    if (!p || this.phase !== phase) return;
     p.ready = true;
     this.tick(now);
   }
 
-  /** target คือคนที่เครื่องของคนยิงเห็นว่าโดน null คือยิงพลาด */
-  fire(id: number, target: number | null, zone: Zone, now: number): void {
+  /**
+   * target คือคนที่เครื่องของคนยิงเห็นว่าโดน null คือพลาดหรือยังไม่รู้ว่าใคร
+   * @param shot เลขนัด ใช้บอกชื่อคนที่โดนทีหลังด้วย claim
+   */
+  fire(id: number, shot: number, target: number | null, zone: Zone, now: number): void {
     this.tick(now);
     const shooter = this.find(id);
     if (!shooter) return;
@@ -131,11 +137,28 @@ export class Match {
       this.events.push({ type: 'rejected', by: id, ammo: shooter.weapon.ammo });
       return;
     }
-    const victim = target === null || target === id ? undefined : this.find(target);
+    if (target === null) {
+      for (const [n, at] of shooter.open) if (now - at > this.cfg.claimMs) shooter.open.delete(n);
+      shooter.open.set(shot, now);
+    } else this.hurt(id, target, zone);
+  }
+
+  /** นัดที่ยิงไปแล้วเพิ่งรู้ว่าโดนใคร ใช้ได้ครั้งเดียวต่อนัด */
+  claim(id: number, shot: number, target: number, zone: Zone, now: number): void {
+    this.tick(now);
+    const shooter = this.find(id);
+    const firedAt = shooter?.open.get(shot);
+    if (!shooter || firedAt === undefined) return;
+    shooter.open.delete(shot);
+    if (this.phase === 'playing' && now - firedAt <= this.cfg.claimMs) this.hurt(id, target, zone);
+  }
+
+  private hurt(by: number, target: number, zone: Zone): void {
+    const victim = target === by ? undefined : this.find(target);
     if (!victim || victim.hp <= 0) return;
     const damage = CONFIG.damage[zone];
     victim.hp = Math.max(0, victim.hp - damage);
-    this.events.push({ type: 'shot', by: id, target: victim.id, zone, damage, hp: victim.hp });
+    this.events.push({ type: 'shot', by, target: victim.id, zone, damage, hp: victim.hp });
     this.settle();
   }
 
@@ -147,9 +170,12 @@ export class Match {
   tick(now: number): boolean {
     let changed = false;
     // คนที่หลุดอยู่ไม่ต้องรอ
-    if (this.phase === 'loading' && (now >= this.startsAt || this.players.every((p) => p.ready || !p.online))) {
-      this.phase = 'countdown';
-      this.startsAt = now + this.cfg.countdownMs;
+    const waiting = this.phase === 'loading' || this.phase === 'aligning';
+    if (waiting && (now >= this.startsAt || this.players.every((p) => p.ready || !p.online))) {
+      const align = this.phase === 'loading' && this.players.length > 2;
+      this.phase = align ? 'aligning' : 'countdown';
+      this.startsAt = now + (align ? this.cfg.alignMs : this.cfg.countdownMs);
+      for (const p of this.players) p.ready = false;
       changed = true;
     } else if (this.phase === 'countdown' && now >= this.startsAt) {
       this.phase = 'playing';
@@ -177,7 +203,7 @@ export class Match {
       startsInMs: this.phase === 'countdown' ? Math.max(0, this.startsAt - now) : 0,
       round: this.round,
       winner: this.winner,
-      players: this.players.map(({ id, name, shirt, hp, online, ready }) => ({ id, name, shirt, hp, online, ready })),
+      players: this.players.map(({ id, name, compass, hp, online, ready }) => ({ id, name, compass, hp, online, ready })),
     };
   }
 
@@ -209,11 +235,11 @@ export class Match {
   }
 }
 
-/** สามคนขึ้นไปต้องรู้สีเสื้อของทุกคน สองคนไม่ต้อง */
+/** สามคนขึ้นไปแยกกันด้วยทิศของเครื่อง ทุกเครื่องจึงต้องมีเซนเซอร์ สองคนไม่ต้อง */
 export function startProblem(players: readonly PlayerView[], minPlayers: number = CONFIG.room.minPlayers): StartProblem {
   const online = players.filter((p) => p.online);
   if (online.length < minPlayers) return 'few';
-  return online.length > 2 && online.some((p) => p.shirt === null) ? 'shirts' : null;
+  return online.length > 2 && online.some((p) => !p.compass) ? 'compass' : null;
 }
 
 /** ตัดอักขระควบคุมและความยาวเกิน */

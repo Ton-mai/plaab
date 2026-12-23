@@ -10,8 +10,8 @@ export interface DetectorInfo {
 
 export interface Detector {
   readonly info: DetectorInfo;
-  /** ส่งได้ทีละเฟรม ถ้าเฟรมก่อนยังไม่เสร็จจะต่อคิว readLooks คืออ่านสีเสื้อด้วย */
-  detect(video: HTMLVideoElement, timestamp: number, zoom: number, readLooks: boolean): Promise<Detection>;
+  /** ส่งได้ทีละเฟรม ถ้าเฟรมก่อนยังไม่เสร็จจะต่อคิว */
+  detect(video: HTMLVideoElement, timestamp: number, zoom: number): Promise<Detection>;
 }
 
 export interface Detection extends EngineResult {
@@ -85,18 +85,18 @@ class WorkerDetector implements Detector {
     });
   }
 
-  detect(video: HTMLVideoElement, timestamp: number, zoom: number, readLooks: boolean): Promise<Detection> {
-    const result = this.last.then(() => this.send(video, timestamp, zoom, readLooks));
+  detect(video: HTMLVideoElement, timestamp: number, zoom: number): Promise<Detection> {
+    const result = this.last.then(() => this.send(video, timestamp, zoom));
     this.last = result.catch(() => {});
     return result;
   }
 
-  private async send(video: HTMLVideoElement, timestamp: number, zoom: number, readLooks: boolean): Promise<Detection> {
+  private async send(video: HTMLVideoElement, timestamp: number, zoom: number): Promise<Detection> {
     const region = regionOf(video, zoom);
     const bitmap = await captureFrame(video, region);
     return new Promise((resolve, reject) => {
       this.pending = { resolve: (r) => resolve({ ...r, region }), reject };
-      this.worker.postMessage({ type: 'frame', bitmap, timestamp, readLooks } satisfies ToWorker, [bitmap]);
+      this.worker.postMessage({ type: 'frame', bitmap, timestamp } satisfies ToWorker, [bitmap]);
     });
   }
 }
@@ -107,13 +107,13 @@ async function createMainThreadDetector(options: EngineOptions): Promise<Detecto
   const info: DetectorInfo = { thread: 'main', delegate: engine.delegate };
   return {
     info,
-    async detect(video, timestamp, zoom, readLooks) {
+    async detect(video, timestamp, zoom) {
       // เครื่องเก่าที่ไม่มี createImageBitmap ตรวจทั้งภาพ ซูมแล้วยังเล่นได้แต่ไม่ชัดขึ้น
       const canCrop = zoom > 1 && typeof createImageBitmap !== 'undefined';
       const region = regionOf(video, canCrop ? zoom : 1);
       const frame = canCrop ? await captureFrame(video, region) : video;
       try {
-        return { ...engine.detect(frame, timestamp, readLooks), region };
+        return { ...engine.detect(frame, timestamp), region };
       } catch (error) {
         await engine.fallBackToCpu();
         info.delegate = engine.delegate;

@@ -4,7 +4,7 @@ import { cleanName, Match } from '../src/core/match';
 import { parseToGuest, parseToHost } from '../src/core/messages';
 import { cleanCode, newRoomCode } from '../src/core/room-code';
 
-const { countdownMs, returnMs, lobbyReturnMs } = CONFIG.room;
+const { countdownMs, returnMs, lobbyReturnMs, claimMs, alignMs } = CONFIG.room;
 const GAP = CONFIG.weapon.cooldownMs;
 
 function room(count: number): { match: Match; ids: number[] } {
@@ -16,10 +16,14 @@ function room(count: number): { match: Match; ids: number[] } {
   });
   return { match, ids };
 }
-const allReady = (m: Match, ids: number[], now: number) => ids.forEach((id) => m.ready(id, now));
+const allReady = (m: Match, ids: number[], now: number) => {
+  for (const phase of ['loading', 'aligning'] as const) ids.forEach((id) => m.ready(id, phase, now));
+};
+/** เลขนัดไม่ซ้ำ */
+let shot = 0;
 function playing(count: number) {
   const r = room(count);
-  (['red', 'blue', 'white', 'black'] as const).slice(0, count).forEach((s, i) => r.match.setShirt(r.ids[i]!, s));
+  r.ids.forEach((id) => r.match.setCompass(id, true));
   expect(r.match.start(0)).toBe(true);
   allReady(r.match, r.ids, 0);
   r.match.tick(countdownMs);
@@ -36,13 +40,13 @@ describe('ห้องรอ', () => {
     expect(match.join('y', 'ห้า', 0)).toEqual({ refused: 'full' });
   });
 
-  it('สองคนเริ่มได้เลย สามคนต้องเลือกสีเสื้อครบก่อน', () => {
+  it('สองคนเริ่มได้เลย สามคนต้องมีเซนเซอร์บอกทิศครบทุกเครื่อง', () => {
     expect(room(1).match.startProblem()).toBe('few');
     expect(room(2).match.startProblem()).toBeNull();
     const { match, ids } = room(3);
-    expect(match.startProblem()).toBe('shirts');
+    expect(match.startProblem()).toBe('compass');
     expect(match.start(0)).toBe(false);
-    ids.forEach((id) => match.setShirt(id, 'red'));
+    ids.forEach((id) => match.setCompass(id, true));
     expect(match.startProblem()).toBeNull();
   });
 
@@ -60,18 +64,18 @@ describe('รอทุกเครื่องพร้อม', () => {
   it('ยังไม่นับถอยหลังจนกว่ากล้องของทุกคนจะเปิด', () => {
     const { match, ids } = room(2);
     match.start(0);
-    match.ready(ids[0]!, 100);
+    match.ready(ids[0]!, 'loading', 100);
     match.tick(countdownMs + 1000);
     expect(match.snapshot(0)).toMatchObject({ phase: 'loading', startsInMs: 0 });
-    match.fire(ids[0]!, ids[1]!, 'head', countdownMs + 1000);
+    match.fire(ids[0]!, ++shot, ids[1]!, 'head', countdownMs + 1000);
     expect(hp(match, ids[1]!)).toBe(CONFIG.damage.maxHp);
-    match.ready(ids[1]!, 9000);
+    match.ready(ids[1]!, 'loading', 9000);
     expect(match.snapshot(9000)).toMatchObject({ phase: 'countdown', startsInMs: countdownMs });
   });
   it('ไม่รอคนที่หลุด และไม่รอเกินเวลา', () => {
     const a = room(2);
     a.match.start(0);
-    a.match.ready(a.ids[0]!, 0);
+    a.match.ready(a.ids[0]!, 'loading', 0);
     a.match.setOffline(a.ids[1]!, 10);
     expect(a.match.tick(20)).toBe(true);
     expect(a.match.snapshot(20).phase).toBe('countdown');
@@ -91,12 +95,72 @@ describe('รอทุกเครื่องพร้อม', () => {
   });
 });
 
+describe('ตั้งทิศก่อนเริ่ม', () => {
+  const three = () => {
+    const r = room(3);
+    r.ids.forEach((id) => r.match.setCompass(id, true));
+    r.match.start(0);
+    r.ids.forEach((id) => r.match.ready(id, 'loading', 0));
+    return r;
+  };
+  it('สามคนต้องตั้งทิศครบก่อนนับถอยหลัง สองคนข้ามขั้นนี้', () => {
+    const { match, ids } = three();
+    expect(match.snapshot(0)).toMatchObject({ phase: 'aligning' });
+    expect(match.snapshot(0).players.every((p) => !p.ready)).toBe(true);
+    // ข้อความซ้ำจากขั้นก่อนไม่นับ
+    match.ready(ids[0]!, 'loading', 10);
+    expect(match.snapshot(0).players[0]!.ready).toBe(false);
+    ids.forEach((id) => match.ready(id, 'aligning', 20));
+    expect(match.snapshot(20)).toMatchObject({ phase: 'countdown', startsInMs: countdownMs });
+    const two = room(2);
+    two.match.start(0);
+    two.ids.forEach((id) => two.match.ready(id, 'loading', 0));
+    expect(two.match.snapshot(0).phase).toBe('countdown');
+  });
+  it('ไม่รอคนที่ไม่ตั้งทิศตลอดไป', () => {
+    const { match } = three();
+    expect(match.tick(alignMs - 1)).toBe(false);
+    expect(match.tick(alignMs)).toBe(true);
+    expect(match.snapshot(alignMs).phase).toBe('countdown');
+  });
+});
+
+describe('ยิงแล้วเพิ่งรู้ว่าโดนใคร', () => {
+  it('แจ้งทีหลังได้ครั้งเดียว และเสียกระสุนนัดเดียว', () => {
+    const { match, ids, t } = playing(3);
+    const [a, b] = ids as [number, number];
+    match.fire(a, 500, null, 'body', t);
+    match.claim(a, 500, b, 'head', t + 600);
+    match.claim(a, 500, b, 'head', t + 610);
+    expect(hp(match, b)).toBe(66);
+    expect(match.takeEvents()).toHaveLength(1);
+  });
+  it('ช้าเกินไป หรือไม่เคยยิงนัดนั้น ไม่นับ', () => {
+    const { match, ids, t } = playing(3);
+    const [a, b] = ids as [number, number];
+    match.fire(a, 501, null, 'body', t);
+    match.claim(a, 501, b, 'head', t + claimMs + 1);
+    match.claim(a, 999, b, 'head', t);
+    match.fire(a, 502, b, 'body', t + GAP);
+    match.claim(a, 502, b, 'body', t + GAP + 1);
+    expect(hp(match, b)).toBe(80);
+  });
+  it('นัดที่คูลดาวน์ไม่ผ่าน แจ้งทีหลังก็ไม่นับ', () => {
+    const { match, ids, t } = playing(3);
+    const [a, b] = ids as [number, number];
+    match.fire(a, 503, null, 'body', t);
+    match.fire(a, 504, null, 'body', t + 1);
+    match.claim(a, 504, b, 'body', t + 2);
+    expect(hp(match, b)).toBe(100);
+  });
+});
+
 describe('ระหว่างเล่น', () => {
   it('ยิงก่อนนับถอยหลังจบไม่นับ', () => {
     const { match, ids } = room(2);
     match.start(0);
     allReady(match, ids, 0);
-    match.fire(ids[0]!, ids[1]!, 'body', countdownMs - 1);
+    match.fire(ids[0]!, ++shot, ids[1]!, 'body', countdownMs - 1);
     expect(match.takeEvents()).toEqual([{ type: 'rejected', by: ids[0], ammo: CONFIG.weapon.magazine }]);
     expect(hp(match, ids[1]!)).toBe(100);
   });
@@ -104,30 +168,30 @@ describe('ระหว่างเล่น', () => {
   it('โดนตัวลด 20 โดนหัวลด 34 พลาดไม่ลดแต่เสียกระสุน', () => {
     const { match, ids, t } = playing(2);
     const [a, b] = ids as [number, number];
-    match.fire(a, b, 'body', t);
-    match.fire(a, b, 'head', t + GAP);
-    match.fire(a, null, 'body', t + GAP * 2);
+    match.fire(a, ++shot, b, 'body', t);
+    match.fire(a, ++shot, b, 'head', t + GAP);
+    match.fire(a, ++shot, null, 'body', t + GAP * 2);
     expect(hp(match, b)).toBe(46);
     expect(match.takeEvents()).toHaveLength(2);
-    match.fire(a, b, 'body', t + GAP * 2 + 1);
+    match.fire(a, ++shot, b, 'body', t + GAP * 2 + 1);
     expect(match.takeEvents()).toEqual([{ type: 'rejected', by: a, ammo: CONFIG.weapon.magazine - 3 }]);
   });
 
   it('คูลดาวน์และกระสุนตัดสินที่เจ้าของห้อง ยอมให้เน็ตแกว่งเล็กน้อย', () => {
     const { match, ids, t } = playing(2);
     const [a, b] = ids as [number, number];
-    match.fire(a, null, 'body', t);
-    match.fire(a, b, 'body', t + GAP - CONFIG.room.slackMs);
+    match.fire(a, ++shot, null, 'body', t);
+    match.fire(a, ++shot, b, 'body', t + GAP - CONFIG.room.slackMs);
     expect(hp(match, b)).toBe(80);
-    match.fire(a, b, 'body', t + GAP);
+    match.fire(a, ++shot, b, 'body', t + GAP);
     expect(hp(match, b)).toBe(80);
     let now = t + GAP;
-    for (let i = 0; i < CONFIG.weapon.magazine; i++) match.fire(a, null, 'body', (now += GAP));
+    for (let i = 0; i < CONFIG.weapon.magazine; i++) match.fire(a, ++shot, null, 'body', (now += GAP));
     match.takeEvents();
-    match.fire(a, b, 'body', (now += GAP));
+    match.fire(a, ++shot, b, 'body', (now += GAP));
     expect(match.takeEvents()).toEqual([{ type: 'rejected', by: a, ammo: 0 }]);
     match.reload(a, now);
-    match.fire(a, b, 'body', now + CONFIG.weapon.reloadMs);
+    match.fire(a, ++shot, b, 'body', now + CONFIG.weapon.reloadMs);
     expect(hp(match, b)).toBe(60);
   });
 
@@ -135,11 +199,11 @@ describe('ระหว่างเล่น', () => {
     const { match, ids, t } = playing(3);
     const [a, b] = ids as [number, number, number];
     let now = t;
-    for (let i = 0; i < 5; i++) match.fire(a, b, 'body', (now += GAP));
+    for (let i = 0; i < 5; i++) match.fire(a, ++shot, b, 'body', (now += GAP));
     match.takeEvents();
-    for (const id of [a, b, 99]) match.fire(a, id, 'head', (now += GAP));
+    for (const id of [a, b, 99]) match.fire(a, ++shot, id, 'head', (now += GAP));
     expect(match.takeEvents()).toEqual([]);
-    match.fire(b, a, 'head', now);
+    match.fire(b, ++shot, a, 'head', now);
     expect(hp(match, a)).toBe(100);
   });
 
@@ -147,9 +211,9 @@ describe('ระหว่างเล่น', () => {
     const { match, ids, t } = playing(3);
     const [a, b, c] = ids as [number, number, number];
     let now = t;
-    for (let i = 0; i < 3; i++) match.fire(c, a, 'head', (now += GAP));
+    for (let i = 0; i < 3; i++) match.fire(c, ++shot, a, 'head', (now += GAP));
     expect(match.snapshot(now).phase).toBe('playing');
-    for (let i = 0; i < 3; i++) match.fire(c, b, 'head', (now += GAP));
+    for (let i = 0; i < 3; i++) match.fire(c, ++shot, b, 'head', (now += GAP));
     expect(match.snapshot(now)).toMatchObject({ phase: 'lobby', winner: c, round: 1 });
     expect(match.start(now)).toBe(true);
     expect(match.snapshot(now)).toMatchObject({ phase: 'loading', winner: null, round: 2 });
@@ -159,7 +223,7 @@ describe('ระหว่างเล่น', () => {
   it('คนใหม่เข้ากลางเกมไม่ได้ คนเดิมกลับมาได้พร้อมเลือดเดิม', () => {
     const { match, ids, t } = playing(2);
     const [a, b] = ids as [number, number];
-    match.fire(a, b, 'body', t);
+    match.fire(a, ++shot, b, 'body', t);
     match.setOffline(b, t);
     expect(match.join('new', 'ใหม่', t)).toEqual({ refused: 'playing' });
     match.tick(t + returnMs - 1);
@@ -185,25 +249,34 @@ describe('ระหว่างเล่น', () => {
 describe('ข้อความระหว่างเครื่อง', () => {
   it('ข้อความจริงผ่านครบ', () => {
     const { match, ids, t } = playing(2);
-    match.fire(ids[0]!, ids[1]!, 'head', t);
+    match.fire(ids[0]!, ++shot, ids[1]!, 'head', t);
     const wire = (v: unknown) => JSON.parse(JSON.stringify(v));
     const state = match.snapshot(t);
     expect(parseToGuest(wire({ type: 'state', state }))).toEqual({ type: 'state', state });
     for (const event of match.takeEvents()) expect(parseToGuest(wire({ type: 'event', event }))).toEqual({ type: 'event', event });
-    expect(parseToHost(wire({ type: 'fire', target: null, zone: 'body' }))).not.toBeNull();
+    expect(parseToHost(wire({ type: 'fire', shot: 1, target: null, zone: 'body' }))).not.toBeNull();
   });
 
   it('ข้อความผิดรูปแบบถูกทิ้ง', () => {
     for (const bad of [
       null, 'x', [], {}, { type: 'nope' },
-      { type: 'fire', target: '1', zone: 'body' }, { type: 'fire', target: 1, zone: 'leg' }, { type: 'fire', target: -1, zone: 'head' },
-      { type: 'shirt', shirt: 'constructor' }, { type: 'hello', version: 1, token: '', name: 'a' }, { type: 'hello', version: 1, token: 't', name: 'ก'.repeat(500) },
+      { type: 'fire', shot: 1, target: '1', zone: 'body' }, { type: 'fire', shot: 1, target: 1, zone: 'leg' }, { type: 'fire', shot: 1, target: -1, zone: 'head' }, { type: 'fire', target: 1, zone: 'head' },
+      { type: 'ready', phase: 'x' }, { type: 'compass', works: 1 }, { type: 'claim', shot: 1, target: null, zone: 'head' }, { type: 'hello', version: 1, token: '', name: 'a' }, { type: 'hello', version: 1, token: 't', name: 'ก'.repeat(500) },
     ]) expect(parseToHost(bad)).toBeNull();
     const state = room(2).match.snapshot(0);
     for (const bad of [
       { ...state, phase: 'x' }, { ...state, players: [{}] }, { ...state, players: Array(9).fill(state.players[0]) }, { ...state, startsInMs: 1e9 }, { ...state, winner: 'me' },
     ]) expect(parseToGuest({ type: 'state', state: bad })).toBeNull();
     expect(parseToGuest({ type: 'event', event: { type: 'rejected', by: 1, ammo: 999 } })).toBeNull();
+  });
+
+  it('เซนเซอร์: ตัวเลขจริงผ่าน ค่าเพี้ยนถูกทิ้ง', () => {
+    const sense = { yaw: -1.2, halfFov: 0.57, walking: 0.4, sees: [{ bearing: 2.1, range: 3.4 }] };
+    expect(parseToHost({ type: 'sense', sense: { ...sense, extra: 'x' } })).toEqual({ type: 'sense', sense });
+    expect(parseToGuest({ type: 'sense', id: 2, sense: { ...sense, yaw: null, walking: null } })).toEqual({ type: 'sense', id: 2, sense: { ...sense, yaw: null, walking: null } });
+    for (const bad of [
+      { ...sense, yaw: NaN }, { ...sense, yaw: '1' }, { ...sense, walking: 2 }, { ...sense, halfFov: -1 }, { ...sense, sees: [{ bearing: 1, range: 0 }] }, { ...sense, sees: Array(9).fill(sense.sees[0]) },
+    ]) expect(parseToHost({ type: 'sense', sense: bad })).toBeNull();
   });
 
   it('ชื่อถูกตัดความยาวและอักขระแปลก แต่สระไทยอยู่ครบ', () => {

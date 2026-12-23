@@ -527,14 +527,6 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   clip-path: var(--chamfer);
   background: linear-gradient(#ffffff, #f1f3f5);
 }
-.shirts { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 0; border: 0; }
-.shirts legend { float: left; margin-right: auto; padding-right: 10px; font-weight: 600; white-space: nowrap; }
-.shirts label { position: relative; width: 44px; height: 44px; padding: 6px; cursor: pointer; }
-.shirts input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
-.shirts i { --cut: 7px; display: block; height: 100%; clip-path: var(--chamfer); background: linear-gradient(var(--shirt), var(--shirt)) center / calc(100% - 3px) calc(100% - 3px) no-repeat, #8b949c; }
-.shirts input:checked + i { background-color: var(--ink); background-size: calc(100% - 8px) calc(100% - 8px); }
-.shirts label:has(:checked)::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 0; height: 4px; background: var(--accent); }
-.shirts input:focus-visible + i { background-color: var(--accent); }
 .lobby-status { font-weight: 500; line-height: 1.4; }
 
 /* ---- โหลด ---- */
@@ -652,7 +644,8 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   pointer-events: none;
 }
 .banner strong { font-size: clamp(2.6rem, 14vh, 4.2rem); font-weight: 700; line-height: 1.55; font-variant-numeric: tabular-nums; }
-.banner span { font-weight: 600; color: var(--sub); }
+.banner.long strong { font-size: clamp(1.7rem, 9vh, 2.7rem); }
+.banner span { font-weight: 600; color: var(--sub); text-wrap: balance; }
 
 /* เลือดของเรา มุมซ้ายบน */
 .self {
@@ -708,7 +701,7 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   color: #fff;
   clip-path: var(--chamfer);
   background:
-    linear-gradient(var(--shirt), var(--shirt)) 0 0 / 7px 100% no-repeat,
+    linear-gradient(var(--seat), var(--seat)) 0 0 / 7px 100% no-repeat,
     linear-gradient(90deg, #fff calc(var(--hp) * 100%), #0000 0) 7px 100% / calc(100% - 7px) 3px no-repeat,
     rgb(21 24 27 / 0.76);
 }
@@ -814,6 +807,7 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
     radial-gradient(circle at 50% 22%, #ff8a55, #ff5a1c 42%, #d93c02);
   box-shadow: 0 0 0 2.5px #fff;
 }
+.fire.long .fire-core { font-size: 1.25rem; }
 .fire:active .fire-core { transform: scale(0.93); filter: brightness(0.86); }
 .is-empty .fire-core,
 .is-reloading .fire-core { background: radial-gradient(circle at 50% 22%, #a4acb4, #6e777f); }
@@ -863,8 +857,6 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   .lobby-head .main-button { width: 100%; }
   .seats { grid-template-columns: 1fr 1fr; max-height: none; }
   .seat { min-height: 200px; }
-  .shirts { flex-wrap: wrap; }
-  .shirts legend { width: 100%; }
   .mode-picture { height: 124px; }
   .mode-picture img { object-position: 50% 16%; }
   .rotate {

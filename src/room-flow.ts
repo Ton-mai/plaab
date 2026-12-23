@@ -14,6 +14,8 @@ export interface RoomFlowHost {
   closeGame(): void;
   /** กันจอดับตั้งแต่อยู่ในห้องรอ */
   keepAwake(): void;
+  /** ขอใช้เซนเซอร์และเช็กว่าใช้ได้ไหม ต้องเรียกในจังหวะที่แตะปุ่ม */
+  askSensors(): Promise<boolean>;
   /** เสียงและเต็มจอต้องขอตอนที่ผู้เล่นแตะปุ่ม */
   touched(): void;
   exit(): void;
@@ -38,13 +40,16 @@ export class RoomFlow {
   enter(code = ''): void {
     let cancelled = false;
     const open = async (name: string, text: string, connect: () => Promise<Room>) => {
+      // ต้องขอก่อนเต็มจอ เพราะเต็มจออาจใช้สิทธิ์จากการแตะครั้งนี้ไป
+      const sensors = this.host.askSensors();
       this.host.touched();
       saveSettings({ name: cleanName(name) });
       entry.busy(text);
       try {
         const room = await connect();
-        if (cancelled) room.leave();
-        else this.begin(room);
+        if (cancelled) return room.leave();
+        this.begin(room);
+        void sensors.then((works) => room.setCompass(works));
       } catch (error) {
         console.warn(error);
         entry.problem(JOIN_HELP[error instanceof RoomError ? error.problem : 'network']);
@@ -82,6 +87,7 @@ export class RoomFlow {
     room.listener = {
       changed: () => this.follow(),
       event: (event) => this.booth?.onEvent(event),
+      sense: (id, sense) => this.booth?.onSense(id, sense),
       closed: (reason) => {
         this.leave();
         const [title, help] =
@@ -146,10 +152,6 @@ export class RoomFlow {
       start: () => {
         this.host.touched();
         room.start();
-      },
-      shirt: (shirt) => {
-        this.host.touched();
-        room.setShirt(shirt);
       },
       share: () => share(room.code),
       leave: () => {

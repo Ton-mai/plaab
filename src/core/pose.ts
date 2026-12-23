@@ -53,3 +53,12 @@ export function decodePoses(data: Float32Array, region: Rect): Pose[] {
   }
   return poses;
 }
+
+/**
+ * อกหันไปทางไหนจากแนวไหล่สามมิติของ MediaPipe เรเดียน 0 คือหันหากล้อง บวกคือหันไปทางขวาของภาพ
+ * @param world จุดร่างกายหน่วยเมตร +x ขวาของภาพ +z ออกห่างจากกล้อง
+ */
+export function chestTurn(world: readonly { x: number; z: number }[] | undefined): number {
+  const [l, r] = [world?.[LM.leftShoulder], world?.[LM.rightShoulder]];
+  return l && r ? Math.atan2(l.z - r.z, l.x - r.x) : NaN;
+}

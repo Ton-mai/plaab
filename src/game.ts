@@ -131,6 +131,7 @@ export class Game {
   private fire(): void {
     if (!this.running) return;
     const now = performance.now();
+    if (this.booth.press?.(now)) return;
     const hold = this.booth.hold?.(now);
     if (hold) {
       this.hud.say(hold);
