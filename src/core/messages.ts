@@ -4,13 +4,14 @@ import { isShirt, type Shirt } from './shirts';
 import type { Zone } from './shooting';
 
 /** เปลี่ยนเมื่อข้อความเข้ากันไม่ได้กับเวอร์ชันก่อน */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 export type ToHost =
   | { type: 'hello'; version: number; token: string; name: string }
   | { type: 'shirt'; shirt: Shirt }
   | { type: 'fire'; target: number | null; zone: Zone }
   | { type: 'reload' }
+  | { type: 'ready' }
   | { type: 'leave' }
   | { type: 'ping' };
 
@@ -28,7 +29,7 @@ const isObject = (v: unknown): v is Loose => typeof v === 'object' && v !== null
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 1e6;
 const isText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
 const isZone = (v: unknown): v is Zone => v === 'head' || v === 'body';
-const isPhase = (v: unknown): v is Phase => v === 'lobby' || v === 'countdown' || v === 'playing';
+const isPhase = (v: unknown): v is Phase => v === 'lobby' || v === 'loading' || v === 'countdown' || v === 'playing';
 
 export function parseToHost(raw: unknown): ToHost | null {
   if (!isObject(raw)) return null;
@@ -42,6 +43,7 @@ export function parseToHost(raw: unknown): ToHost | null {
     case 'fire':
       return (raw.target === null || isCount(raw.target)) && isZone(raw.zone) ? { type: 'fire', target: raw.target, zone: raw.zone } : null;
     case 'reload':
+    case 'ready':
     case 'leave':
     case 'ping':
       return { type: raw.type };
@@ -79,9 +81,9 @@ function parseState(raw: unknown): Snapshot | null {
   if (raw.players.length > CONFIG.room.maxPlayers) return null;
   const players: PlayerView[] = [];
   for (const p of raw.players as unknown[]) {
-    if (!isObject(p) || !isCount(p.id) || !isText(p.name, 200) || !isCount(p.hp) || typeof p.online !== 'boolean') return null;
+    if (!isObject(p) || !isCount(p.id) || !isText(p.name, 200) || !isCount(p.hp) || typeof p.online !== 'boolean' || typeof p.ready !== 'boolean') return null;
     if (p.shirt !== null && !isShirt(p.shirt)) return null;
-    players.push({ id: p.id, name: cleanName(p.name), shirt: p.shirt, hp: Math.min(p.hp, CONFIG.damage.maxHp), online: p.online });
+    players.push({ id: p.id, name: cleanName(p.name), shirt: p.shirt, hp: Math.min(p.hp, CONFIG.damage.maxHp), online: p.online, ready: p.ready });
   }
   return { phase: raw.phase, startsInMs: raw.startsInMs, round: raw.round, winner: raw.winner, players };
 }

@@ -113,6 +113,8 @@ export const CONFIG = {
     minPlayers: 2,
     maxPlayers: 4,
     maxNameLength: 12,
+    /** รอทุกเครื่องเปิดกล้องและตัวตรวจจับก่อนนับถอยหลัง เกินนี้เริ่มเลยไม่รอ */
+    readyMs: 25000,
     countdownMs: 5000,
     /** โชว์ผลแพ้ชนะในเกมนานเท่านี้ก่อนกลับห้องรอ */
     resultMs: 4000,

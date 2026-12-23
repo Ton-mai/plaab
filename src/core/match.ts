@@ -3,7 +3,8 @@ import type { Shirt } from './shirts';
 import type { Zone } from './shooting';
 import { Weapon } from './weapon';
 
-export type Phase = 'lobby' | 'countdown' | 'playing';
+/** loading: รอทุกเครื่องเปิดกล้อง จะได้เริ่มพร้อมกัน */
+export type Phase = 'lobby' | 'loading' | 'countdown' | 'playing';
 
 export interface PlayerView {
   id: number;
@@ -11,6 +12,8 @@ export interface PlayerView {
   shirt: Shirt | null;
   hp: number;
   online: boolean;
+  /** เปิดกล้องเสร็จแล้วในรอบนี้ */
+  ready: boolean;
 }
 
 /** สถานะห้องที่ทุกเครื่องเห็นตรงกัน */
@@ -64,7 +67,7 @@ export class Match {
     if (this.players.length >= this.cfg.maxPlayers) return { refused: 'full' };
     const id = this.nextId++;
     this.players.push({
-      id, token, name: this.freeName(name, id), shirt: null, hp: CONFIG.damage.maxHp, online: true, weapon: this.newWeapon(), offlineSince: now, left: false,
+      id, token, name: this.freeName(name, id), shirt: null, hp: CONFIG.damage.maxHp, online: true, ready: false, weapon: this.newWeapon(), offlineSince: now, left: false,
     });
     return { id };
   }
@@ -102,12 +105,21 @@ export class Match {
     for (const p of this.players) {
       p.hp = CONFIG.damage.maxHp;
       p.weapon = this.newWeapon();
+      p.ready = false;
     }
     this.round += 1;
     this.winner = null;
-    this.phase = 'countdown';
-    this.startsAt = now + this.cfg.countdownMs;
+    this.phase = 'loading';
+    this.startsAt = now + this.cfg.readyMs;
     return true;
+  }
+
+  /** เครื่องนี้เปิดกล้องเสร็จแล้ว ครบทุกคนจึงเริ่มนับถอยหลัง */
+  ready(id: number, now: number): void {
+    const p = this.find(id);
+    if (!p || this.phase !== 'loading') return;
+    p.ready = true;
+    this.tick(now);
   }
 
   /** target คือคนที่เครื่องของคนยิงเห็นว่าโดน null คือยิงพลาด */
@@ -134,7 +146,12 @@ export class Match {
   /** เรียกเป็นระยะ คืน true ถ้ามีอะไรเปลี่ยน */
   tick(now: number): boolean {
     let changed = false;
-    if (this.phase === 'countdown' && now >= this.startsAt) {
+    // คนที่หลุดอยู่ไม่ต้องรอ
+    if (this.phase === 'loading' && (now >= this.startsAt || this.players.every((p) => p.ready || !p.online))) {
+      this.phase = 'countdown';
+      this.startsAt = now + this.cfg.countdownMs;
+      changed = true;
+    } else if (this.phase === 'countdown' && now >= this.startsAt) {
       this.phase = 'playing';
       changed = true;
     }
@@ -160,7 +177,7 @@ export class Match {
       startsInMs: this.phase === 'countdown' ? Math.max(0, this.startsAt - now) : 0,
       round: this.round,
       winner: this.winner,
-      players: this.players.map(({ id, name, shirt, hp, online }) => ({ id, name, shirt, hp, online })),
+      players: this.players.map(({ id, name, shirt, hp, online, ready }) => ({ id, name, shirt, hp, online, ready })),
     };
   }
 

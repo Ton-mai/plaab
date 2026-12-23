@@ -22,6 +22,7 @@ export class RoomBooth implements Booth {
   private readonly identifier: Identifier | null;
   private game: Game | null = null;
   private lastCount = 0;
+  private readyToldAt = -Infinity;
 
   constructor(
     private readonly hud: Hud,
@@ -76,7 +77,15 @@ export class RoomBooth implements Booth {
 
   private countDown(now: number): void {
     const { state, startsAt } = this.room;
-    if (state.phase === 'countdown') {
+    if (state.phase === 'loading') {
+      // บอกซ้ำจนเจ้าของห้องรับรู้ เผื่อหลุดพอดี
+      if (!this.player(this.room.me)?.ready && now - this.readyToldAt > CONFIG.room.beatMs) {
+        this.readyToldAt = now;
+        this.room.ready();
+      }
+      const waiting = state.players.filter((p) => p.online && !p.ready && p.id !== this.room.me);
+      this.hud.setBanner('รอเพื่อน', waiting.length ? `${waiting.map((p) => p.name).join(', ')} กำลังเปิดกล้อง` : 'กำลังจะเริ่ม');
+    } else if (state.phase === 'countdown') {
       const left = Math.max(1, Math.ceil((startsAt - now) / 1000));
       if (left !== this.lastCount) {
         this.sound.count(false);
@@ -95,7 +104,7 @@ export class RoomBooth implements Booth {
 
   hold(): string {
     if (!this.room.connected) return 'สัญญาณหลุด';
-    if (this.room.state.phase !== 'playing') return this.room.state.phase === 'countdown' ? 'รอเริ่มก่อน' : 'จบเกมแล้ว';
+    if (this.room.state.phase !== 'playing') return this.room.state.phase === 'lobby' ? 'จบเกมแล้ว' : 'รอเริ่มก่อน';
     return this.myHp > 0 ? '' : 'คุณออกแล้ว';
   }
 

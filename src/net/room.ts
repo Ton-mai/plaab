@@ -40,6 +40,8 @@ export interface Room {
   start(): void;
   fire(target: number | null, zone: Zone): void;
   reload(): void;
+  /** กล้องเครื่องนี้พร้อมแล้ว */
+  ready(): void;
   leave(): void;
 }
 
@@ -133,6 +135,11 @@ class HostRoom implements Room {
     this.match.reload(this.me, performance.now());
   }
 
+  ready(): void {
+    this.match.ready(this.me, performance.now());
+    this.publish();
+  }
+
   leave(): void {
     this.listener = null;
     clearInterval(this.timer);
@@ -185,6 +192,9 @@ class HostRoom implements Room {
       case 'reload':
         this.match.reload(id, now);
         return;
+      case 'ready':
+        this.match.ready(id, now);
+        break;
       case 'leave':
         this.match.leave(id);
         this.guests.delete(id);
@@ -355,6 +365,10 @@ class GuestRoom implements Room {
 
   reload(): void {
     this.tell({ type: 'reload' });
+  }
+
+  ready(): void {
+    this.tell({ type: 'ready' });
   }
 
   leave(): void {
