@@ -1,0 +1,27 @@
+import type { Overlay } from './ui/overlay';
+
+/** ผลของการยิงหนึ่งนัด */
+export interface ShotOutcome {
+  text: string;
+  tone: 'plain' | 'good';
+  /** ตัวเลขดาเมจ มีเฉพาะตอนโดน */
+  damage?: { amount: number; zone: 'head' | 'body' };
+  sound?: 'bodyHit' | 'headHit' | 'knockOut' | 'droneDown';
+  /** คำอธิบายในแผงดีบัก */
+  log: string;
+}
+
+/** เป้าของแต่ละโหมด: คนจริงหรือโดรน ส่วนปืน ปุ่ม และจังหวะเกมอยู่ใน Game */
+export interface Booth {
+  /** เริ่มหรือเล่นต่อหลังพัก */
+  start(now: number): void;
+  stop(): void;
+  update(now: number, delta: number, zoom: number, aiming: boolean): void;
+  /** เป้ากลางจอทับอะไรอยู่ */
+  aimedAt(now: number): 'head' | 'body' | null;
+  shoot(now: number): ShotOutcome;
+  draw(now: number, overlay: Overlay, debug: boolean): void;
+  /** ข้อความค้างด้านบน ว่างคือไม่มี */
+  notice(now: number): string;
+  debugLines(now: number): string[];
+}

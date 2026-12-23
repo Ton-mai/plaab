@@ -1,0 +1,215 @@
+import type { Booth, ShotOutcome } from './booth';
+import { CONFIG } from './config';
+import { Weapon } from './core/weapon';
+import type { Sound } from './fx/audio';
+import { vibrate } from './fx/haptics';
+import type { Hud } from './ui/hud';
+import { COLORS, type Overlay, type Popup } from './ui/overlay';
+
+/** ปืน ปุ่ม และลูปเกมที่ทุกโหมดใช้ร่วมกัน เป้าเป็นหน้าที่ของ Booth */
+export class Game {
+  private readonly weapon = new Weapon();
+  private readonly listeners = new AbortController();
+
+  private raf = 0;
+  private running = false;
+  private lastFrame = 0;
+  private fps = 0;
+
+  private popups: Popup[] = [];
+  private beamUntil = 0;
+  private debug = false;
+  private aiming = false;
+  private zoom = 1;
+  private lastDebugAt = 0;
+  private lastShot = 'ยังไม่ได้ยิง';
+
+  constructor(
+    private readonly hud: Hud,
+    private readonly overlay: Overlay,
+    private readonly booth: Booth,
+    private readonly sound: Sound,
+    private readonly onPause: () => void,
+  ) {
+    const { signal } = this.listeners;
+    // pointerdown ตอบสนองทันที ไม่ต้องรอยกนิ้วแบบ click
+    hud.fireButton.addEventListener('pointerdown', (e) => press(e, () => this.fire()), { signal });
+    hud.reloadButton.addEventListener('pointerdown', (e) => press(e, () => this.reload()), { signal });
+    // กดค้างเพื่อเล็ง จับนิ้วไว้กับปุ่ม นิ้วเลื่อนออกนอกปุ่มก็ยังเล็งอยู่จนกว่าจะปล่อย
+    hud.aimButton.addEventListener(
+      'pointerdown',
+      (e) =>
+        press(e, () => {
+          if (!this.running) return;
+          hud.aimButton.setPointerCapture(e.pointerId);
+          this.setAiming(true);
+        }),
+      { signal },
+    );
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+      hud.aimButton.addEventListener(type, () => this.setAiming(false), { signal });
+    }
+    hud.pauseButton.addEventListener('click', onPause, { signal });
+    hud.root.addEventListener('contextmenu', (e) => e.preventDefault(), { signal });
+    window.addEventListener('keydown', (e) => this.onKey(e), { signal });
+    window.addEventListener('keyup', (e) => e.code === 'KeyQ' && this.setAiming(false), { signal });
+    window.addEventListener('blur', () => this.setAiming(false), { signal });
+  }
+
+  /** เริ่มหรือเล่นต่อหลังพัก */
+  start(): void {
+    if (this.running) return;
+    this.running = true;
+    this.lastFrame = performance.now();
+    this.booth.start(this.lastFrame);
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  pause(): void {
+    this.running = false;
+    this.setAiming(false);
+    cancelAnimationFrame(this.raf);
+  }
+
+  stop(): void {
+    this.pause();
+    this.booth.stop();
+    this.listeners.abort();
+  }
+
+  setDebug(on: boolean): void {
+    this.debug = on;
+    this.hud.debugPanel.hidden = !on;
+  }
+
+  private setAiming(on: boolean): void {
+    if (on === this.aiming) return;
+    this.aiming = on;
+    this.hud.setAiming(on);
+  }
+
+  private onKey(e: KeyboardEvent): void {
+    if (e.repeat || !this.running) return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      this.fire();
+    } else if (e.code === 'KeyR') this.reload();
+    else if (e.code === 'KeyQ') this.setAiming(true);
+    else if (e.code === 'Escape') this.onPause();
+  }
+
+  // ---- ลูปหลัก ----
+
+  private readonly frame = (): void => {
+    if (!this.running) return;
+    this.raf = requestAnimationFrame(this.frame);
+    // ใช้ performance.now() แทนค่าที่ rAF ส่งมา เพื่อเทียบกับเวลาในตัวตรวจจับและปุ่มยิงได้ตรง
+    const now = performance.now();
+    const delta = now - this.lastFrame;
+    this.lastFrame = now;
+    if (delta > 0 && delta < 1000) this.fps += (1000 / delta - this.fps) * 0.1;
+
+    this.updateZoom(delta);
+    this.booth.update(now, delta, this.zoom, this.aiming);
+    if (this.weapon.update(now)) {
+      this.sound.reloadDone();
+      vibrate('reloaded');
+    }
+    this.draw(now);
+  };
+
+  private updateZoom(delta: number): void {
+    const goal = this.aiming ? CONFIG.aim.zoom : 1;
+    if (this.zoom === goal) return;
+    const step = ((CONFIG.aim.zoom - 1) * delta) / CONFIG.aim.transitionMs;
+    this.zoom = goal > this.zoom ? Math.min(goal, this.zoom + step) : Math.max(goal, this.zoom - step);
+    this.hud.setZoom(this.zoom);
+  }
+
+  // ---- ยิง ----
+
+  private fire(): void {
+    if (!this.running) return;
+    const now = performance.now();
+    switch (this.weapon.trigger(now)) {
+      case 'cooldown':
+      case 'reloading':
+        return;
+      case 'empty':
+        this.sound.empty();
+        vibrate('empty');
+        this.hud.say('กระสุนหมด แตะรีโหลด', 'bad');
+        return;
+      case 'fired':
+        break;
+    }
+
+    // ตัดสินก่อนเล่นแรงถีบ เพื่อให้ตรงกับสิ่งที่ผู้เล่นเห็นตอนกด
+    const outcome = this.booth.shoot(now);
+    this.lastShot = outcome.log;
+    this.sound.fire();
+    this.beamUntil = now + CONFIG.fx.beamMs;
+    this.hud.recoil();
+    this.show(outcome, now);
+  }
+
+  private show({ text, tone, damage, sound }: ShotOutcome, now: number): void {
+    this.hud.say(text, tone);
+    vibrate(damage ? 'hit' : 'fire');
+    if (sound) this.sound[sound]();
+    if (!damage) return;
+    this.hud.hit(damage.zone);
+    this.popups.push({
+      text: `-${damage.amount}`,
+      color: damage.zone === 'head' ? COLORS.accent : COLORS.white,
+      at: this.overlay.centre,
+      bornAt: now,
+    });
+  }
+
+  private reload(): void {
+    if (!this.running || !this.weapon.reload(performance.now())) return;
+    this.sound.reloadStart();
+  }
+
+  // ---- วาด ----
+
+  private draw(now: number): void {
+    const { overlay, hud } = this;
+    overlay.resize();
+    overlay.clear();
+    this.booth.draw(now, overlay, this.debug);
+    if (this.debug) this.writeDebug(now);
+
+    if (now < this.beamUntil) {
+      overlay.beam(hud.muzzle(), overlay.centre, (this.beamUntil - now) / CONFIG.fx.beamMs);
+    }
+    this.popups = this.popups.filter((p) => now - p.bornAt < CONFIG.fx.popupMs);
+    for (const p of this.popups) overlay.popup(p, now);
+
+    hud.update({
+      ammo: this.weapon.ammo,
+      reloading: this.weapon.reloading,
+      reloadProgress: this.weapon.reloadProgress(now),
+      onTarget: this.booth.aimedAt(now),
+    });
+    hud.setNotice(this.booth.notice(now));
+  }
+
+  private writeDebug(now: number): void {
+    if (now - this.lastDebugAt < 200) return;
+    this.lastDebugAt = now;
+    const { video, debugPanel } = this.hud;
+    debugPanel.textContent = [
+      `จอ ${this.fps.toFixed(0)} FPS`,
+      ...this.booth.debugLines(now),
+      `วิดีโอ ${video.videoWidth}x${video.videoHeight} จอ ${this.overlay.width}x${this.overlay.height} ซูม ${this.zoom.toFixed(1)}`,
+      `นัดล่าสุด: ${this.lastShot}`,
+    ].join('\n');
+  }
+}
+
+function press(e: PointerEvent, action: () => void): void {
+  e.preventDefault();
+  if (e.button === 0) action();
+}

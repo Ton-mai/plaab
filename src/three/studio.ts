@@ -1,0 +1,44 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+export interface Studio {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+}
+
+/**
+ * ฉากพร้อมไฟสตูดิโอสีขาว ใช้ร่วมกันทั้งปืนและโดรน จะได้ดูเป็นของชุดเดียวกัน 
+ * เงาทำให้เห็นชั้นของเกราะ แต่ต้องวาดฉากซ้ำ จึงเปิดเฉพาะปืนซึ่งไม่ได้วาดทุกเฟรมตอนเล่น
+ * โยน error ถ้าไม่มี WebGL
+ */
+export function createStudio({ shadows = false } = {}): Studio {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.toneMappingExposure = 1;
+  renderer.domElement.setAttribute('aria-hidden', 'true');
+
+  const scene = new THREE.Scene();
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.62;
+  pmrem.dispose();
+
+  const light = (color: string, intensity: number, x: number, y: number, z: number) => {
+    const l = new THREE.DirectionalLight(color, intensity);
+    l.position.set(x, y, z);
+    scene.add(l);
+    return l;
+  };
+  const key = light('#ffffff', 1.9, 2.5, 7, 4.5);
+  if (shadows) {
+    renderer.shadowMap.enabled = true;
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.normalBias = 0.015;
+    key.shadow.radius = 3;
+    Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 18 });
+  }
+  light('#e8f0ff', 0.45, -6, 2, 2);
+  light('#ffffff', 0.8, 3, 1, -6);
+  return { renderer, scene };
+}

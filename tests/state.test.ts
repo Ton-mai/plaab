@@ -1,0 +1,146 @@
+import { describe, expect, it } from 'vitest';
+import { CONFIG } from '../src/config';
+import { HealthBook } from '../src/core/health';
+import { DetectionPacer } from '../src/core/pacer';
+import { Tracker } from '../src/core/tracker';
+import { Weapon } from '../src/core/weapon';
+import { standingPose } from './helpers';
+
+describe('Weapon', () => {
+  const { magazine, cooldownMs, reloadMs } = CONFIG.weapon;
+
+  it('ยิงได้ 17 นัดแล้วหมด', () => {
+    const w = new Weapon();
+    let now = 0;
+    for (let i = 0; i < 17; i++, now += cooldownMs) expect(w.trigger(now)).toBe('fired');
+    expect(w.ammo).toBe(0);
+    expect(w.trigger(now)).toBe('empty');
+  });
+
+  it('คูลดาวน์ไม่กินกระสุน', () => {
+    const w = new Weapon();
+    w.trigger(0);
+    expect(w.trigger(cooldownMs - 1)).toBe('cooldown');
+    expect(w.ammo).toBe(magazine - 1);
+    expect(w.trigger(cooldownMs)).toBe('fired');
+  });
+
+  it('รีโหลดแล้วเต็มเมื่อครบเวลา และยิงระหว่างรีโหลดไม่ได้', () => {
+    const w = new Weapon();
+    expect(w.reload(0)).toBe(false);
+    w.trigger(0);
+    expect(w.reload(1000)).toBe(true);
+    expect(w.reload(1100)).toBe(false);
+    expect(w.trigger(1500)).toBe('reloading');
+    expect(w.reloadProgress(1000 + reloadMs / 2)).toBeCloseTo(0.5);
+    expect(w.update(1000 + reloadMs - 1)).toBe(false);
+    expect(w.update(1000 + reloadMs)).toBe(true);
+    expect(w.update(1000 + reloadMs + 1)).toBe(false);
+    expect(w.ammo).toBe(magazine);
+  });
+});
+
+describe('HealthBook', () => {
+  it('หัว 3 ครั้งออก ลำตัว 5 ครั้งออก', () => {
+    const h = new HealthBook();
+    h.damage(1, CONFIG.damage.head);
+    expect(h.damage(1, CONFIG.damage.head)).toBe(32);
+    expect(h.damage(1, CONFIG.damage.head)).toBe(0);
+    expect(h.isOut(1)).toBe(true);
+    for (let i = 0; i < 4; i++) h.damage(2, CONFIG.damage.body);
+    expect(h.isOut(2)).toBe(false);
+    h.damage(2, CONFIG.damage.body);
+    expect(h.isOut(2)).toBe(true);
+    h.reset(2);
+    expect(h.get(2)).toBe(100);
+  });
+});
+
+describe('Tracker', () => {
+  it('คนเดิมได้ id เดิมแม้ลำดับในผลตรวจจับสลับ', () => {
+    const t = new Tracker();
+    t.update([standingPose(300), standingPose(900)], 0);
+    const [a, b] = t.tracks.map((x) => x.id);
+    t.update([standingPose(880), standingPose(320)], 100);
+    const byX = [...t.tracks].sort((p, q) => p.box.center.x - q.box.center.x);
+    expect(byX.map((x) => x.id)).toEqual([a, b]);
+    expect(t.tracks).toHaveLength(2);
+  });
+
+  it('ตัวตรวจจับคืนคนเดียวซ้ำ นับเป็นคนเดียว', () => {
+    const t = new Tracker();
+    t.update([standingPose(500, 300), standingPose(510, 312, 1.1)], 0);
+    expect(t.tracks).toHaveLength(1);
+    t.update([standingPose(502, 300), standingPose(508, 310, 1.1)], 100);
+    expect(t.tracks.map((x) => x.id)).toEqual([1]);
+  });
+
+  it('คนยืนใกล้กันหรือซ้อนกันคนละระยะ ยังเป็นสองคน', () => {
+    const side = new Tracker();
+    side.update([standingPose(500), standingPose(570)], 0);
+    expect(side.tracks).toHaveLength(2);
+    const behind = new Tracker();
+    behind.update([standingPose(500, 300, 2), standingPose(500, 350, 1)], 0);
+    expect(behind.tracks).toHaveLength(2);
+  });
+
+  it('ร่องรอยเก่าที่ทับกับคนที่เห็นอยู่ ถูกทิ้งทันที ไม่ค้างเป็นหลอดเลือดซ้อน', () => {
+    const t = new Tracker();
+    t.update([standingPose(500), standingPose(620)], 0);
+    t.update([standingPose(560)], 50);
+    t.update([standingPose(560)], 100);
+    t.update([standingPose(590)], 150);
+    expect(t.tracks).toHaveLength(2);
+    expect(t.update([standingPose(580)], 200)).toHaveLength(1);
+    expect(t.tracks).toHaveLength(1);
+  });
+
+  it('คนที่โผล่ไกลเกินไปเป็นคนใหม่', () => {
+    const t = new Tracker();
+    t.update([standingPose(100)], 0);
+    t.update([standingPose(1000)], 100);
+    expect(t.tracks.map((x) => x.id)).toEqual([1, 2]);
+  });
+
+  it('หายแวบเดียวยังเป็นคนเดิม หายนานถูกลืม', () => {
+    const t = new Tracker();
+    t.update([standingPose(500)], 0);
+    expect(t.update([], 1000)).toEqual([]);
+    t.update([standingPose(510)], 1500);
+    expect(t.tracks.map((x) => x.id)).toEqual([1]);
+    expect(t.update([], 1500 + CONFIG.tracking.forgetMs + 1)).toEqual([1]);
+    expect(t.tracks).toHaveLength(0);
+  });
+});
+
+describe('DetectionPacer', () => {
+  it('เครื่องเร็ววิ่งถี่สุดตามที่ตั้ง เครื่องช้าเว้นนานขึ้นแต่มีเพดาน', () => {
+    const fast = new DetectionPacer(0.8);
+    fast.onInference(15);
+    expect(fast.intervalMs).toBe(CONFIG.pacing.minIntervalMs);
+    const slow = new DetectionPacer(0.5);
+    slow.onInference(100);
+    expect(slow.intervalMs).toBe(200);
+    const verySlow = new DetectionPacer(0.5);
+    verySlow.onInference(900);
+    expect(verySlow.intervalMs).toBe(CONFIG.pacing.maxIntervalMs);
+  });
+
+  it('จอกระตุกแล้วผ่อน หายแล้วคืน และไม่สนช่วงสลับแอป', () => {
+    const p = new DetectionPacer(0.8);
+    p.onInference(20);
+    p.onFrame(5000);
+    for (let i = 0; i < 60; i++) p.onFrame(16);
+    expect(p.intervalMs).toBe(50);
+    for (let i = 0; i < 60; i++) p.onFrame(80);
+    expect(p.intervalMs).toBeGreaterThan(80);
+    for (let i = 0; i < 1000; i++) p.onFrame(16);
+    expect(p.intervalMs).toBe(50);
+  });
+
+  it('โหมดประหยัดแบตของ iPhone (30 FPS) ไม่นับว่ากระตุก', () => {
+    const p = new DetectionPacer(0.8);
+    for (let i = 0; i < 300; i++) p.onFrame(33.4);
+    expect(p.intervalMs).toBe(50);
+  });
+});

@@ -1,0 +1,309 @@
+import '@fontsource-variable/anuphan';
+import './style.css';
+import type { Booth } from './booth';
+import { DroneBooth } from './drone-booth';
+import { DroneView } from './drone/view';
+import { Sound } from './fx/audio';
+import { Game } from './game';
+import { GunView } from './gun/view';
+import { PeopleBooth } from './people-booth';
+import { installOffer, promptInstall } from './pwa/install';
+import { startOffline } from './pwa/offline';
+import { settings } from './settings';
+import { Hud } from './ui/hud';
+import { Overlay } from './ui/overlay';
+import { lockZoom } from './ui/zoom-lock';
+import {
+  CAMERA_HELP, HELP_HTML, HOME_SCREEN_HTML, homeScreen, loadingScreen, modesScreen, openDialog, passesScreen, problemScreen,
+  safetyScreen, settingsList, splashScreen,
+} from './ui/screens';
+import { askCameraPermission, Camera, CameraError } from './vision/camera';
+import { createDetector, type Detector } from './vision/detector';
+import { askMotionPermission } from './vision/motion';
+import { installNetworkGuard } from './vision/network-guard';
+
+installNetworkGuard();
+
+const app = document.querySelector<HTMLElement>('#app')!;
+const params = new URLSearchParams(location.search);
+const sound = new Sound();
+const gun = GunView.create();
+/** สร้างตอนเข้าโหมดโดรนครั้งแรก */
+let drones: DroneView | null = null;
+/** ภาพห้องโชว์ ใช้เป็นพื้นหลังเมนู */
+let backdrop: string | undefined;
+
+/** ใช้ตัวตรวจจับเดิมซ้ำเมื่อออกแล้วเข้าใหม่ ไม่ต้องโหลดโมเดลอีก */
+let detector: Promise<Detector> | null = null;
+let session: { game: Game; camera: Camera; hud: Hud; paused: boolean; unlockZoom: () => void } | null = null;
+let wakeLock: WakeLockSentinel | null = null;
+
+if (params.get('debug') === '1') settings.debug = true;
+sound.setMuted(!settings.sound);
+gun?.setSkin(settings.skin);
+
+function show(el: HTMLElement): void {
+  gun?.unmount();
+  app.replaceChildren(el);
+}
+
+/** หน้าเปิดเกมยังไม่มีอะไรให้เสีย จึงโหลดหน้าใหม่เพื่ออัปเดตได้ */
+const onSplash = () => document.querySelector('.screen-splash') !== null;
+
+function loadDetector(): Promise<Detector> {
+  detector ??= createDetector({
+    delegate: params.get('delegate') === 'cpu' ? 'CPU' : undefined,
+    forceMainThread: params.get('worker') === '0',
+  }).then(
+    (ready) => {
+      // เปิดครั้งแรก: รอโมเดลโหลดเสร็จก่อนค่อยเก็บเกมลงเครื่อง จะได้ไม่แย่งเน็ตกัน
+      void startOffline(onSplash);
+      return ready;
+    },
+    (error: unknown) => {
+      detector = null;
+      throw error;
+    },
+  );
+  return detector;
+}
+
+// ---- ลำดับหน้าจอ: เปิดเกม > ข้อตกลง > เตรียมเครื่อง > หน้าแรก > เลือกโหมด > เกม ----
+
+function goSplash(): void {
+  gun?.unmount();
+  // ต้องอยู่ในหน้าเว็บก่อน ปืนจึงวัดขนาดได้
+  const el = splashScreen(gun, () => {
+    sound.unlock();
+    void enterLandscape();
+    goSafety();
+  });
+  app.replaceChildren(el);
+}
+
+function goSafety(): void {
+  // เริ่มโหลดโมเดลระหว่างที่อ่านข้อตกลง ถ้าพลาดหน้าเตรียมเครื่องจะบอกเอง
+  loadDetector().catch(() => {});
+  backdrop ??= gun?.backdrop();
+  if (backdrop) document.documentElement.style.setProperty('--room', `url(${backdrop})`);
+  show(safetyScreen(() => void goPasses(), goSplash));
+}
+
+async function goPasses(): Promise<void> {
+  const passes = passesScreen({
+    allowCamera: () => void askCamera(),
+    retryDetector: () => void watchDetector(),
+    testSound: () => {
+      sound.unlock();
+      sound.fire();
+    },
+    next: goHome,
+  });
+
+  const askCamera = async () => {
+    passes.setCamera('busy');
+    try {
+      await askCameraPermission();
+      passes.setCamera('ready');
+    } catch (error) {
+      console.error(error);
+      passes.setCamera('problem', error instanceof CameraError ? error.problem : 'unknown');
+    }
+  };
+  const watchDetector = async () => {
+    passes.setDetector('busy');
+    try {
+      await loadDetector();
+      passes.setDetector('ready');
+    } catch (error) {
+      console.error(error);
+      passes.setDetector('problem');
+    }
+  };
+
+  passes.setCamera('todo');
+  show(passes.el);
+  void watchDetector();
+  const permission = await cameraPermission();
+  if (permission === 'granted') passes.setCamera('ready');
+  else if (permission === 'denied') passes.setCamera('problem', 'denied');
+}
+
+async function cameraPermission(): Promise<PermissionState | null> {
+  try {
+    return (await navigator.permissions.query({ name: 'camera' as PermissionName })).state;
+  } catch {
+    return null; // เบราว์เซอร์ไม่บอก ให้ผู้เล่นกดขอเอง
+  }
+}
+
+function goHome(): void {
+  endSession();
+  gun?.unmount();
+  app.replaceChildren(
+    homeScreen(gun, {
+      play: goModes,
+      settings: () => openDialog('ตั้งค่า', settingsList(applySettings)),
+      help: () => openDialog('วิธีเล่น', HELP_HTML),
+      install: () => {
+        if (installOffer() === 'prompt') void promptInstall();
+        else openDialog('เล่นเต็มจอบน iPhone', HOME_SCREEN_HTML);
+      },
+    }),
+  );
+}
+
+function goModes(): void {
+  endSession();
+  show(modesScreen(gun, () => void startGame('people'), () => void startGame('drones'), goHome));
+}
+
+function applySettings(): void {
+  sound.setMuted(!settings.sound);
+  session?.game.setDebug(settings.debug);
+}
+
+// ---- เกม ----
+
+type Mode = 'people' | 'drones';
+
+/** เรียกจากการแตะปุ่มเสมอ เสียง เต็มจอ และเซนเซอร์ต้องขอในจังหวะนั้น */
+async function startGame(mode: Mode): Promise<void> {
+  endSession();
+  sound.unlock();
+  // ต้องขอก่อนเต็มจอ เพราะเต็มจออาจใช้สิทธิ์จากการแตะครั้งนี้ไป
+  const motion = mode === 'drones' ? askMotionPermission() : null;
+  void enterLandscape();
+  const retry = () => void startGame(mode);
+
+  // วิดีโอต้องอยู่ในหน้าเว็บก่อนสั่งเล่น ไม่อย่างนั้นเบราว์เซอร์อาจยกเลิก หน้าโหลดจึงซ้อนทับเกมไว้
+  const loading = loadingScreen();
+  const hud = new Hud(gun);
+  show(hud.root);
+  app.append(loading.el);
+  loading.say(motion ? 'กดอนุญาตถ้าเครื่องถามเรื่องการเคลื่อนไหว' : 'กำลังเปิดกล้อง');
+  await motion;
+
+  loading.say('กำลังเปิดกล้อง');
+  const camera = new Camera(hud.video);
+  try {
+    await camera.start();
+  } catch (error) {
+    console.error(error);
+    const problem = error instanceof CameraError ? error.problem : 'unknown';
+    show(problemScreen(...CAMERA_HELP[problem], 'ลองอีกครั้ง', retry, goHome));
+    return;
+  }
+
+  const overlay = new Overlay(hud.canvas);
+  let booth: Booth;
+  try {
+    booth = mode === 'drones' ? await openDrones(hud, overlay, loading.say) : await openPeople(hud, overlay, loading.say);
+  } catch (error) {
+    console.error(error);
+    camera.stop();
+    const help: [string, string] =
+      mode === 'drones'
+        ? ['เครื่องนี้แสดงโดรน 3D ไม่ได้', 'ปิดแท็บอื่นแล้วลองอีกครั้ง หรือเปิดการเร่งด้วยฮาร์ดแวร์ในเบราว์เซอร์']
+        : ['โหลดตัวตรวจจับคนไม่สำเร็จ', 'ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง ถ้ายังไม่ได้ ให้อัปเดตเบราว์เซอร์เป็นรุ่นล่าสุด'];
+    show(problemScreen(...help, 'ลองอีกครั้ง', retry, goHome));
+    return;
+  }
+
+  const game = new Game(hud, overlay, booth, sound, pauseGame);
+  session = { game, camera, hud, paused: false, unlockZoom: lockZoom(hud.root) };
+  camera.onLost = () => cameraLost(mode);
+  hud.mountGun();
+  loading.el.remove();
+  game.setDebug(settings.debug);
+  game.start();
+  void keepAwake();
+}
+
+async function openPeople(hud: Hud, overlay: Overlay, say: (text: string) => void): Promise<Booth> {
+  say('กำลังเตรียมตัวตรวจจับคน');
+  return new PeopleBooth(hud.video, overlay, await loadDetector());
+}
+
+async function openDrones(hud: Hud, overlay: Overlay, say: (text: string) => void): Promise<Booth> {
+  say('กำลังปล่อยโดรน');
+  drones ??= DroneView.create();
+  if (!drones) throw new Error('ไม่มี WebGL');
+  await drones.warmUp();
+  return new DroneBooth(hud, overlay, drones);
+}
+
+function pauseGame(): void {
+  if (!session || session.paused) return;
+  const current = session;
+  current.paused = true;
+  current.game.pause();
+  const dialog = openDialog('พักเกม', settingsList(applySettings), [
+    ['ออก', goModes],
+    ['เล่นต่อ', () => {}],
+  ]);
+  // ปิดด้วยปุ่มเล่นต่อหรือปุ่มย้อนกลับของเครื่องก็กลับเข้าเกมเหมือนกัน
+  dialog.addEventListener('close', () => {
+    if (session !== current) return;
+    current.paused = false;
+    current.game.start();
+  });
+}
+
+function cameraLost(mode: Mode): void {
+  if (!session) return;
+  endSession();
+  show(
+    problemScreen(
+      'กล้องหยุดทำงาน',
+      'อาจมีสายเข้าหรือแอปอื่นใช้กล้อง เปิดกล้องอีกครั้งเพื่อเล่นต่อ',
+      'เปิดกล้องอีกครั้ง',
+      () => void startGame(mode),
+      goHome,
+    ),
+  );
+}
+
+function endSession(): void {
+  if (!session) return;
+  const { game, camera, hud, unlockZoom } = session;
+  session = null;
+  unlockZoom();
+  camera.onLost = null;
+  game.stop();
+  camera.stop();
+  hud.destroy();
+  void wakeLock?.release().catch(() => {});
+  wakeLock = null;
+}
+
+/** Android: เต็มจอและล็อกแนวนอน iPhone ทำไม่ได้ จึงใช้ข้อความให้หมุนเครื่องแทน */
+async function enterLandscape(): Promise<void> {
+  try {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' });
+    const orientation = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+    await orientation.lock?.('landscape');
+  } catch {
+    // ไม่รองรับหรือถูกปฏิเสธ เล่นต่อได้ตามปกติ
+  }
+}
+
+async function keepAwake(): Promise<void> {
+  try {
+    wakeLock = (await navigator.wakeLock?.request('screen')) ?? null;
+  } catch {
+    // แบตต่ำหรือไม่รองรับ จออาจดับเอง
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !session) return;
+  sound.unlock();
+  void keepAwake();
+  const { camera } = session;
+  camera.resume().catch(() => camera.onLost?.());
+});
+
+goSplash();
+// เคยเก็บเกมไว้แล้ว: เช็กเวอร์ชันใหม่ทันที
+if (navigator.serviceWorker?.controller) void startOffline(onSplash);
