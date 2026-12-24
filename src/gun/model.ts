@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import type { Flash } from './flash';
 import type { Keys } from './motion';
 import type { SkinColors } from './skins';
 
@@ -53,7 +54,7 @@ export interface GunModel {
   muzzle: THREE.Object3D;
   /** พานท้าย ซ่อนตอนถือ เพราะอยู่หลังกล้อง */
   stock: THREE.Group;
-  flash: THREE.Group;
+  flash: Flash;
   /** ซองกระสุน หรือลูกกระสุนที่มือถือมาใส่ */
   mag: THREE.Group;
   /** ชิ้นที่ชักถอยหลัง: สไลด์ ลูกเลื่อน หรือกระโจมมือ */

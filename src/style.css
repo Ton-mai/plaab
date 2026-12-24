@@ -214,10 +214,8 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 
 /* ---- ข้อตกลงและปัญหา ---- */
 
-.screen-safety,
-.screen-passes { align-content: center; gap: 18px; }
-.screen-safety > .panel,
-.screen-passes > .panel { width: 100%; max-width: 920px; margin-inline: auto; }
+.screen-safety { align-content: center; gap: 18px; }
+.screen-safety > .panel { width: 100%; max-width: 920px; margin-inline: auto; }
 .rules {
   list-style: none;
   padding: 0;
@@ -228,74 +226,8 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 .rules li { display: flex; gap: 14px; color: var(--sub); }
 .rules .icon { --cut: 8px; width: 40px; height: 40px; padding: 8px; margin-top: 4px; color: #fff; background: var(--ink); clip-path: var(--chamfer); }
 .rules b { display: block; font-weight: 600; font-size: 1.08rem; color: var(--ink); }
-.agree {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 48px;
-  margin-right: auto;
-  font-weight: 600;
-}
-.agree input {
-  appearance: none;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border: 3px solid var(--ink);
-  border-radius: 5px;
-  background: #fff;
-}
-.agree input:checked {
-  border-color: var(--accent);
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / 24px no-repeat, var(--accent);
-}
 .screen-problem { place-items: center; }
 .screen-problem section { width: min(100%, 520px); }
-
-/* ---- เตรียมเครื่อง ---- */
-
-.checks { list-style: none; padding: 0; }
-.check {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  min-height: 70px;
-  padding-block: 8px;
-}
-.check + .check { border-top: 1px solid var(--line); }
-.check-icon {
-  --cut: 10px;
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  flex: none;
-  color: #fff;
-  background: linear-gradient(var(--accent), var(--accent)) 100% 0 / 12px 3px no-repeat, linear-gradient(#343a40, var(--ink));
-  clip-path: var(--chamfer);
-}
-.check-icon .icon { width: 28px; height: 28px; }
-.check > div { margin-right: auto; }
-.check p { font-size: 0.96rem; line-height: 1.4; color: var(--sub); }
-.check[data-state='problem'] p { color: var(--alarm); font-weight: 500; }
-.done {
-  display: none;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  flex: none;
-  --cut: 8px;
-  clip-path: var(--chamfer);
-  color: #fff;
-  background: var(--accent);
-}
-.done .icon { width: 22px; height: 22px; }
-.check[data-state='ready'] .done { display: grid; }
-.check[data-state='ready'] .small-button,
-.check[data-state='busy'] .small-button,
-.check-detector[data-state='todo'] .small-button { display: none; }
-.check-sound[data-state='ready'] .small-button { display: block; }
-.screen-passes .foot p { margin-right: auto; color: var(--sub); }
 
 /* ---- หน้าแรก ---- */
 
@@ -962,7 +894,6 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   .topbar { gap: 10px; }
   .topbar .logo { flex: 0 1 190px; min-width: 0; height: auto; }
   .topbar nav { flex: none; }
-  .screen-safety .agree { width: 100%; }
   .gun-info { align-self: end; }
   .bottombar { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .bottombar .guns { grid-row: auto; }
@@ -1024,9 +955,7 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 
 /* มือถือแนวนอนจอเตี้ย รวมถึง iPhone ที่ยังมีแถบ Safari */
 @media (orientation: landscape) and (max-height: 420px) {
-  .screen-safety,
-  .screen-passes { gap: 10px; }
-  .check { min-height: 60px; }
+  .screen-safety { gap: 10px; }
   .panel { padding: 16px 24px; gap: 8px; }
   .entry-ways > * { padding-block: 8px; gap: 8px; }
   .entry { gap: 8px; }
@@ -1034,9 +963,7 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 @media (orientation: landscape) and (max-height: 360px) {
   .rules { gap: 8px 40px; }
   .rules li { line-height: 1.4; }
-  .check { min-height: 54px; padding-block: 3px; }
-  .screen-safety,
-  .screen-passes { padding-block: 6px; }
+  .screen-safety { padding-block: 6px; }
   .panel { padding-block: 12px; }
   h1 { font-size: 1.4rem; }
   .screen-modes { height: 100%; }

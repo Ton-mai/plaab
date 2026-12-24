@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import type { Drone, Vec3 } from '../core/drones';
+import { quality } from '../quality';
 import { createStudio } from '../three/studio';
+import { Measure } from '../ui/measure';
 import { buildDrone, DRONE_COLORS, type DroneModel } from './model';
 
 const PIECES = 34;
@@ -23,6 +25,7 @@ export class DroneView {
   private readonly shards: THREE.InstancedMesh;
   private readonly bursts: (Burst | null)[];
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  private readonly measure: Measure;
   private size = '';
 
   /** คืน null ถ้าเครื่องไม่มี WebGL */
@@ -36,11 +39,12 @@ export class DroneView {
   }
 
   private constructor() {
-    const studio = createStudio();
+    const studio = createStudio(() => (this.size = ''));
     this.renderer = studio.renderer;
     this.scene = studio.scene;
     this.canvas = this.renderer.domElement;
     this.canvas.className = 'drones';
+    this.measure = new Measure(this.canvas);
 
     const { count } = CONFIG.drones;
     this.models = Array.from({ length: count }, (_, i) => buildDrone(DRONE_COLORS[i % DRONE_COLORS.length]!, i + 1));
@@ -81,7 +85,7 @@ export class DroneView {
   render(drones: readonly Drone[], rotation: THREE.Quaternion, focalPx: number, now: number): void {
     this.resize();
     this.camera.quaternion.copy(rotation);
-    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(this.canvas.clientHeight / 2 / focalPx));
+    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(this.measure.height / 2 / focalPx));
     this.camera.updateProjectionMatrix();
     for (const drone of drones) this.pose(this.models[drone.slot]!, drone, now);
     this.moveShards(now);
@@ -139,8 +143,9 @@ export class DroneView {
   }
 
   private resize(): void {
-    const { clientWidth: w, clientHeight: h } = this.canvas;
-    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    if (this.measure.width === 0) this.measure.read();
+    const { width: w, height: h } = this.measure;
+    const { ratio } = quality;
     const size = `${w}x${h}@${ratio}`;
     if (size === this.size || w === 0 || h === 0) return;
     this.size = size;

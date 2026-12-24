@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { settings } from '../settings';
+import { saveSettings, settings } from '../settings';
 
 export type CameraProblem = 'insecure' | 'unsupported' | 'denied' | 'missing' | 'busy' | 'unknown';
 
@@ -43,9 +43,6 @@ const sizeWanted = (): MediaTrackConstraints => {
   return { width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: CONFIG.camera.frameRate } };
 };
 
-/** เลนส์ที่เลือกแล้ว undefined คือยังไม่เคยเลือก null คือใช้ที่ระบบให้มา */
-let lens: string | null | undefined;
-
 async function request(deviceId?: string | null): Promise<MediaStream> {
   try {
     // ไม่ขอไมโครโฟน
@@ -67,15 +64,15 @@ async function openStream(): Promise<MediaStream> {
   if (!navigator.mediaDevices?.getUserMedia) throw new CameraError('unsupported');
   let stream: MediaStream;
   try {
-    stream = await request(lens);
+    stream = await request(settings.lens);
   } catch (error) {
-    if (!(error instanceof CameraError) || (error.problem !== 'busy' && !lens)) throw error;
+    if (!(error instanceof CameraError) || (error.problem !== 'busy' && !settings.lens)) throw error;
     // กล้องเพิ่งถูกปิด บางเครื่องยังคืนไม่เสร็จ หรือเลนส์ที่จำไว้ใช้ไม่ได้แล้ว
-    lens = undefined;
+    saveSettings({ lens: undefined });
     await wait(CONFIG.camera.reopenMs);
     stream = await request();
   }
-  if (lens === undefined) stream = await chooseLens(stream);
+  if (settings.lens === undefined) stream = await chooseLens(stream);
   await tune(videoTrack(stream));
   return stream;
 }
@@ -85,7 +82,7 @@ async function openStream(): Promise<MediaStream> {
  * ลองตัวอื่นจนเจอตัวที่โฟกัสต่อเนื่องได้ iPhone เลือกกล้องหลักให้อยู่แล้ว
  */
 async function chooseLens(stream: MediaStream): Promise<MediaStream> {
-  lens = null;
+  saveSettings({ lens: null });
   const canFocus = (s: MediaStream) => capabilities(videoTrack(s)).focusMode?.includes('continuous') ?? false;
   const supported = navigator.mediaDevices.getSupportedConstraints() as { focusMode?: boolean };
   if (!isAndroid() || !supported.focusMode || canFocus(stream)) return stream;
@@ -100,7 +97,7 @@ async function chooseLens(stream: MediaStream): Promise<MediaStream> {
     const candidate = await request(deviceId).catch(() => null);
     if (!candidate) continue;
     if (canFocus(candidate)) {
-      lens = deviceId;
+      saveSettings({ lens: deviceId });
       return candidate;
     }
     close(candidate);
@@ -117,9 +114,21 @@ async function tune(track: MediaStreamTrack | undefined): Promise<void> {
   }
 }
 
-/** เปิดแล้วปิดทันที ให้เบราว์เซอร์ถามสิทธิ์ และเลือกเลนส์ไว้ก่อนเข้าเกม */
+let asked = false;
+
+/** ให้เบราว์เซอร์ถามสิทธิ์ก่อนถึงตอนที่ต้องใช้ เปิดแล้วปิดทันที เครื่องที่อนุญาตไว้แล้วไม่ทำอะไร */
 export async function askCameraPermission(): Promise<void> {
-  close(await openStream());
+  if (asked) return;
+  asked = true;
+  // เบราว์เซอร์เก่าไม่บอกว่าอนุญาตแล้วหรือยัง ถือว่ายัง
+  const permission = await navigator.permissions?.query({ name: 'camera' as PermissionName }).catch(() => null);
+  if (permission?.state === 'granted') return;
+  try {
+    close(await openStream());
+  } catch (error) {
+    asked = false;
+    throw error;
+  }
 }
 
 /** ไม่บันทึกภาพ */

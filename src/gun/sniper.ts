@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { XY } from '../three/kit';
 import type { GunModel, ReloadMotion } from './model';
-import { Builder, cartridge, createMaterials, gloveHand, gripHand, muzzleFlash, paint } from './parts';
+import { MuzzleFlash } from './flash';
+import { Builder, cartridge, createMaterials, gloveHand, gripHand, paint } from './parts';
 
 /** เปลี่ยนซองเหล็กใต้โครง แล้วดึงลูกเลื่อน */
 const RELOAD: ReloadMotion = {
@@ -106,7 +107,7 @@ export function buildSniper(): GunModel {
   for (const x of [-2.7, -3.3]) b.lathe([[x - 0.04, 0], [x - 0.04, 0.05], [x + 0.04, 0.05], [x + 0.04, 0]], m.steel, 0.18, 0, 16);
   b.build(stock);
 
-  const flash = muzzleFlash(root, muzzle.position, 1.2);
+  const flash = new MuzzleFlash(root, muzzle.position, { size: 1.7, lobes: 2, reach: 0.68, tongue: 1.5 });
   const left = gloveHand({ w: 0.27, h: 0.3 }, [3.2, -0.12, 0], [0, 0, 0], [-1.6, -9, -4.6]);
   const right = gripHand([-1.12, -1.06, 0], 0.31, [-5.4, -3.2, 1.6]);
   root.add(left.group, right.group);

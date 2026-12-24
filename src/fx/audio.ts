@@ -1,35 +1,41 @@
 import { CONFIG } from '../config';
 import type { GunId } from '../core/guns';
 import type { ReloadCue } from '../gun/model';
+import { LEAD, needed, partName, shotName, TAKES, urlOf } from './recordings';
 
 type Wave = OscillatorType;
 
-/** เสียงปืน: เสียงแตก (crack) ตัวเสียง (body) แรงกระแทกต่ำ (boom) เป็น Hz และหางเสียงสะท้อนเป็นวินาที */
-interface Report {
-  crack: number;
-  body: number;
-  boom: number;
-  length: number;
-  tail: number;
-  gain: number;
-  /** ชักปืนต่อหลังยิง (วินาที) */
+/** หลังยิง: จังหวะชักปืนต่อ และปลอกตกถึงพื้น (วินาที) */
+interface Aftermath {
   cycle?: readonly [back: number, forward: number];
+  casing?: { kind: 'brass' | 'hull'; at: number; pitch: number };
 }
 
-const REPORTS: Readonly<Record<Exclude<GunId, 'laser'>, Report>> = {
-  pistol: { crack: 4200, body: 1900, boom: 190, length: 0.11, tail: 0.24, gain: 0.8 },
-  smg: { crack: 4800, body: 2300, boom: 210, length: 0.075, tail: 0.14, gain: 0.6 },
-  rifle: { crack: 5200, body: 1700, boom: 150, length: 0.12, tail: 0.26, gain: 0.8 },
-  shotgun: { crack: 2600, body: 1000, boom: 95, length: 0.2, tail: 0.55, gain: 1.15, cycle: [0.29, 0.5] },
-  sniper: { crack: 6000, body: 1300, boom: 80, length: 0.18, tail: 0.95, gain: 1.15, cycle: [0.45, 0.86] },
+const AFTERMATH: Readonly<Record<GunId, Aftermath>> = {
+  pistol: { casing: { kind: 'brass', at: 0.42, pitch: 1.1 } },
+  smg: { casing: { kind: 'brass', at: 0.42, pitch: 1.1 } },
+  rifle: { casing: { kind: 'brass', at: 0.45, pitch: 0.92 } },
+  shotgun: { cycle: [0.29, 0.5], casing: { kind: 'hull', at: 0.86, pitch: 1 } },
+  sniper: { cycle: [0.45, 0.86], casing: { kind: 'brass', at: 1.02, pitch: 0.78 } },
+  laser: {},
 };
 
-/** เสียงทั้งหมดสังเคราะห์สด ไม่มีไฟล์เสียง */
+/** รอไฟล์เสียงไม่เกินเท่านี้ เน็ตช้าก็เข้าเกมไปก่อน เสียงจะตามมาเอง */
+const PATIENCE_MS = 4000;
+
+/** เสียงปืนและชิ้นส่วนอัดจากของจริง (recordings.ts) เสียงแจ้งเตือนสร้างจากโค้ด */
 export class Sound {
   private ctx: AudioContext | null = null;
   private out: GainNode | null = null;
+  /** เสียงปืนแยกสายจากเสียงแจ้งเตือน ไม่โดนบีบจนแบน */
+  private guns: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private muted = false;
+  private readonly clips = new Map<string, AudioBuffer>();
+  private readonly loading = new Map<string, Promise<void>>();
+  private lastTake = -1;
+  /** นัดก่อนหน้าที่หางเสียงยังดังอยู่ */
+  private ringing: GainNode | null = null;
 
   /** ต้องเรียกในจังหวะที่ผู้ใช้แตะปุ่ม ไม่อย่างนั้นมือถือจะไม่ให้มีเสียง */
   unlock(): void {
@@ -39,110 +45,92 @@ export class Sound {
       if (session) session.type = 'playback';
 
       this.ctx = new AudioContext({ latencyHint: 'interactive' });
+      // ด่านสุดท้าย กันเสียงแตกตอนหลายเสียงชนกัน
       const limiter = this.ctx.createDynamicsCompressor();
+      limiter.threshold.value = -4;
+      limiter.knee.value = 3;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.09;
+      limiter.connect(this.ctx.destination);
       this.out = this.ctx.createGain();
-      this.out.gain.value = this.muted ? 0 : CONFIG.fx.volume;
-      this.out.connect(limiter).connect(this.ctx.destination);
+      this.out.connect(this.ctx.createDynamicsCompressor()).connect(limiter);
+      this.guns = this.ctx.createGain();
+      this.guns.connect(limiter);
+      this.setMuted(this.muted);
 
       this.noise = this.ctx.createBuffer(1, this.ctx.sampleRate, this.ctx.sampleRate);
       const data = this.noise.getChannelData(0);
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     }
-    void this.ctx.resume();
+    this.ctx.resume().catch(() => {});
   }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.out) this.out.gain.value = muted ? 0 : CONFIG.fx.volume;
+    if (this.guns) this.guns.gain.value = muted ? 0 : CONFIG.fx.gunVolume;
+  }
+
+  /** โหลดเสียงของปืนกระบอกนี้ให้ครบก่อนเริ่มเล่น */
+  async prepare(gun: GunId): Promise<void> {
+    if (!this.ctx) return;
+    await Promise.race([Promise.all(needed(gun).map((name) => this.load(name))), new Promise((done) => setTimeout(done, PATIENCE_MS))]);
   }
 
   fire(gun: GunId): void {
-    if (gun !== 'laser') return this.report(REPORTS[gun]);
-    // กวาดลงเร็วทับด้วยเสียงซ่า
-    this.tone('sawtooth', 1500, 170, 0, 0.16, 0.32);
-    this.tone('square', 2600, 420, 0, 0.07, 0.12);
-    this.hiss(3800, 0, 0.08, 0.3);
-  }
+    if (!this.ctx) return;
+    // ไม่ใช้เสียงเดิมติดกัน
+    this.lastTake = (this.lastTake + 1 + Math.floor(Math.random() * (TAKES - 1))) % TAKES;
+    // นัดใหม่กลบหางเสียงนัดเก่า ยิงรัวแล้วแต่ละนัดยังชัด
+    this.ringing?.gain.setTargetAtTime(0.3, this.ctx.currentTime, 0.015);
+    this.ringing = this.play(shotName(gun, this.lastTake), 0, 1, 0.97 + Math.random() * 0.06);
 
-  private report({ crack, body, boom, length, tail, gain, cycle }: Report): void {
-    // แต่ละนัดต่างกันนิดเดียว ยิงรัวแล้วไม่ฟังเป็นเสียงเดิมซ้ำ ๆ
-    const vary = 0.94 + Math.random() * 0.12;
-    this.hiss(crack * vary, 0, 0.03, gain, 'highpass');
-    this.hiss(body * vary, 0, length, gain * 1.3, 'lowpass', body * 0.25);
-    this.tone('sine', boom * vary, boom * 0.35, 0, length * 1.3, gain);
-    this.hiss(body * 0.5, 0.03, tail, gain * 0.28, 'lowpass', body * 0.12);
+    const { cycle, casing } = AFTERMATH[gun];
     if (cycle) {
-      this.cue('rack', cycle[0] * 1000);
-      this.cue('charge', cycle[1] * 1000);
+      this.cue('rack', cycle[0] * 1000, gun);
+      this.cue('charge', cycle[1] * 1000, gun);
     }
+    if (casing) this.sfx(casing.kind, casing.at + Math.random() * 0.12, 0.6 + Math.random() * 0.4, casing.pitch * (0.94 + Math.random() * 0.12));
   }
 
   /** เสียงชิ้นส่วนปืนระหว่างรีโหลด */
-  cue(kind: ReloadCue, delayMs: number): void {
-    const at = delayMs / 1000;
-    const click = (pitch: number, delay: number, gain: number) => {
-      this.hiss(pitch, at + delay, 0.018, gain, 'highpass');
-      this.tone('square', pitch * 0.42, pitch * 0.3, at + delay, 0.022, gain * 0.3);
-    };
-    switch (kind) {
-      case 'out':
-        click(3200, 0, 0.4);
-        this.hiss(1500, at + 0.03, 0.12, 0.22, 'bandpass', 800);
-        break;
-      case 'in':
-        this.hiss(900, at - 0.07, 0.07, 0.2, 'bandpass', 1600);
-        click(2200, 0, 0.65);
-        this.tone('sine', 210, 110, at, 0.06, 0.5);
-        break;
-      case 'shell':
-        this.hiss(1100, at - 0.05, 0.06, 0.25, 'bandpass', 2000);
-        click(2600, 0, 0.4);
-        break;
-      case 'rack':
-        click(2800, 0, 0.45);
-        this.hiss(1800, at + 0.01, 0.1, 0.32, 'bandpass', 3000);
-        break;
-      case 'charge':
-        this.hiss(3000, at - 0.05, 0.05, 0.25, 'bandpass', 1700);
-        click(2000, 0, 0.7);
-        this.tone('sine', 260, 130, at, 0.05, 0.5);
-        break;
-    }
+  cue(kind: ReloadCue, delayMs: number, gun: GunId): void {
+    this.sfx(partName(gun, kind), delayMs / 1000, 0.9 + Math.random() * 0.1, (gun === 'laser' ? 1.15 : 1) * (0.98 + Math.random() * 0.04));
   }
 
   bodyHit(): void {
-    this.tone('triangle', 640, 640, 0.03, 0.09, 0.5);
-    this.tone('triangle', 860, 860, 0.1, 0.12, 0.5);
+    this.sfx('hit', 0.045, 1, 0.94 + Math.random() * 0.12);
+    this.tone('triangle', 880, 740, 0.045, 0.06, 0.16);
   }
 
   headHit(): void {
-    this.tone('triangle', 880, 880, 0.03, 0.08, 0.5);
-    this.tone('triangle', 1180, 1180, 0.09, 0.08, 0.5);
-    this.tone('triangle', 1760, 1760, 0.15, 0.2, 0.5);
+    this.sfx('helmet', 0.045, 1, 0.96 + Math.random() * 0.08);
+    this.tone('triangle', 1244, 1175, 0.045, 0.08, 0.2);
   }
 
+  /** กระสุนเข้าเป้า แล้วล้มลงกระแทกพื้น */
   knockOut(): void {
-    [1046, 784, 523, 262].forEach((f, i) => this.tone('square', f, f * 0.97, 0.05 + i * 0.09, 0.12, 0.2));
+    this.sfx('helmet', 0.045, 0.9, 0.9);
+    this.sfx('hurt', 0.3, 0.7, 0.72);
+    this.tone('triangle', 784, 784, 0.09, 0.09, 0.22);
+    this.tone('triangle', 1175, 1175, 0.17, 0.16, 0.22);
   }
 
-  /** ระเบิดนุ่ม ๆ แล้วเสียงใบพัดตกฮวบ */
+  /** ระเบิด เศษกราว แล้วเสียงใบพัดตกฮวบ */
   droneDown(): void {
-    this.hiss(420, 0.02, 0.28, 0.9);
-    this.tone('sine', 150, 42, 0.02, 0.32, 0.7);
-    this.tone('sawtooth', 620, 70, 0.08, 0.5, 0.12);
-    this.tone('triangle', 1318, 1318, 0.12, 0.09, 0.4);
-    this.tone('triangle', 1760, 1760, 0.2, 0.2, 0.4);
+    this.sfx('explode', 0.03, 1, 0.95 + Math.random() * 0.1);
+    this.tone('sawtooth', 620, 70, 0.08, 0.5, 0.1);
   }
 
   /** เราโดนยิง */
   hurt(): void {
-    this.hiss(700, 0, 0.16, 0.8);
-    this.tone('sawtooth', 240, 90, 0, 0.24, 0.45);
+    this.sfx('hurt', 0, 1, 0.95 + Math.random() * 0.1);
   }
 
   /** นับถอยหลังทีละวินาที และตอนเริ่ม */
   count(last: boolean): void {
-    this.tone('square', last ? 1174 : 587, last ? 1174 : 587, 0, last ? 0.35 : 0.1, 0.2);
+    this.tone('triangle', last ? 880 : 440, last ? 880 : 440, 0, last ? 0.35 : 0.12, 0.6);
   }
 
   /** เก็บกล่องยาได้ */
@@ -162,16 +150,60 @@ export class Sound {
   }
 
   empty(): void {
-    this.tone('square', 170, 120, 0, 0.05, 0.25);
+    this.sfx('dry', 0, 1, 1);
   }
 
   /** พร้อมยิงอีกครั้ง */
   reloadDone(): void {
-    this.tone('triangle', 988, 988, 0.02, 0.08, 0.22);
+    this.sfx('dry', 0, 0.55, 1.4);
+  }
+
+  /** โหลดพลาดก็ไม่มีเสียงนั้น เกมเล่นต่อได้ และลองใหม่ตอนเข้าเกมครั้งหน้า */
+  private load(name: string): Promise<void> {
+    const url = urlOf(name);
+    if (!url || this.clips.has(name)) return Promise.resolve();
+    let job = this.loading.get(name);
+    if (!job) {
+      job = fetch(url)
+        .then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error(`${response.status}`))))
+        .then((data) => this.ctx!.decodeAudioData(data))
+        .then((clip) => void this.clips.set(name, clip))
+        .catch((error: unknown) => console.warn(`โหลดเสียง ${name} ไม่ได้`, error))
+        .finally(() => this.loading.delete(name));
+      this.loading.set(name, job);
+    }
+    return job;
+  }
+
+  /** at คือวินาทีที่ชิ้นส่วนกระทบกัน */
+  private sfx(name: string, at: number, level: number, pitch: number): void {
+    this.play(name, at - LEAD / pitch, level, pitch);
+  }
+
+  private play(name: string, at: number, level: number, pitch: number): GainNode | null {
+    const { ctx, guns } = this;
+    const clip = this.clips.get(name);
+    if (!ctx || !guns || !clip || !this.awake()) return null;
+    const gain = ctx.createGain();
+    gain.gain.value = level;
+    const source = ctx.createBufferSource();
+    source.buffer = clip;
+    source.playbackRate.value = pitch;
+    source.connect(gain).connect(guns);
+    // มาช้ากว่าจังหวะแล้ว ข้ามช่วงก่อนกระทบไปเลย เสียงจะได้ตรงกับภาพ
+    source.start(ctx.currentTime + Math.max(0, at), Math.max(0, -at) * pitch);
+    return gain;
+  }
+
+  /** มีสายเข้าหรือสลับแอป ระบบเสียงของมือถืออาจหลับไป ปลุกแล้วค่อยเล่นเสียงถัดไป เสียงเก่าจะได้ไม่ดังพร้อมกันทีหลัง */
+  private awake(): boolean {
+    if (this.ctx!.state === 'running') return true;
+    this.ctx!.resume().catch(() => {});
+    return false;
   }
 
   private tone(wave: Wave, from: number, to: number, delay: number, length: number, gain: number): void {
-    if (!this.ctx || !this.out) return;
+    if (!this.ctx || !this.out || !this.awake()) return;
     const start = this.ctx.currentTime + Math.max(0, delay);
     const osc = this.ctx.createOscillator();
     osc.type = wave;
@@ -184,7 +216,7 @@ export class Sound {
 
   /** เสียงซ่าผ่านตัวกรอง to คือความถี่ตอนจบถ้าให้กวาด */
   private hiss(frequency: number, delay: number, length: number, gain: number, type: BiquadFilterType = 'bandpass', to = frequency): void {
-    if (!this.ctx || !this.noise) return;
+    if (!this.ctx || !this.noise || !this.awake()) return;
     const start = this.ctx.currentTime + Math.max(0, delay);
     const source = this.ctx.createBufferSource();
     source.buffer = this.noise;

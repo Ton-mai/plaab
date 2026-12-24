@@ -64,7 +64,7 @@ export default defineConfig(({ mode }) => ({
   // path สัมพัทธ์ จึงใช้ได้กับ GitHub Pages ทุกชื่อ repo โดยไม่ต้องแก้
   base: './',
   plugins: [contentSecurityPolicy(), offline(), ...(mode === 'phone' ? [basicSsl()] : [])],
-  build: { target: ['chrome100', 'safari16.4'], chunkSizeWarningLimit: 800 },
+  build: { target: ['chrome94', 'safari15'], chunkSizeWarningLimit: 800 },
   worker: { format: 'es' },
   server: { port: 5173 },
   preview: { port: 4173 },

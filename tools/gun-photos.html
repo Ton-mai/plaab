@@ -20,13 +20,13 @@
   const [width, height] = [480, 192];
   const guns = { pistol: buildPistol, smg: buildSmg, rifle: buildRifle, shotgun: buildShotgun, sniper: buildSniper, laser: buildLaser };
   await document.fonts.load('600 20px "Anuphan Variable"');
-  const { renderer, scene } = createStudio({ shadows: true });
+  const { renderer, scene } = createStudio(() => {}, { shadows: true });
   renderer.setPixelRatio(1);
   renderer.setSize(width, height, false);
   const camera = new THREE.PerspectiveCamera(12, width / height, 0.1, 100);
   for (const [id, build] of Object.entries(guns)) {
     const gun = build();
-    gun.left.group.visible = gun.right.group.visible = gun.flash.visible = false;
+    gun.left.group.visible = gun.right.group.visible = gun.flash.group.visible = false;
     gun.setCharge(1, 1);
     // ลูกซองที่มือถือมาใส่ เห็นเฉพาะตอนรีโหลด
     gun.mag.visible = gun.reload.mag[0][5] > 0.5;

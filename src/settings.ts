@@ -34,10 +34,14 @@ export interface Settings {
   name: string;
   /** กติกาที่ใช้ล่าสุดตอนเป็นเจ้าของห้อง */
   rules: Rules;
+  /** อ่านและตกลงข้อตกลงแล้ว ถามครั้งเดียวต่อเครื่อง */
+  agreed: boolean;
+  /** กล้องหลังตัวที่โฟกัสได้ null คือตัวที่ระบบให้มา undefined คือยังไม่เคยเลือก */
+  lens?: string | null | undefined;
 }
 
 const KEY = 'plaab.settings';
-const DEFAULTS: Settings = { gun: 'rifle', skin: 'white', sound: true, vibrate: true, debug: false, camera: 1080, name: '', rules: DEFAULT_RULES };
+const DEFAULTS: Settings = { gun: 'rifle', skin: 'white', sound: true, vibrate: true, debug: false, camera: 1080, name: '', rules: DEFAULT_RULES, agreed: false };
 
 export function parseSettings(raw: string | null): Settings {
   let saved: Partial<Record<keyof Settings, unknown>> = {};
@@ -47,7 +51,7 @@ export function parseSettings(raw: string | null): Settings {
   } catch {
     // ข้อมูลเสีย ใช้ค่าเริ่มต้น
   }
-  const flag = (key: 'sound' | 'vibrate' | 'debug') => {
+  const flag = (key: 'sound' | 'vibrate' | 'debug' | 'agreed') => {
     const value = saved[key];
     return typeof value === 'boolean' ? value : DEFAULTS[key];
   };
@@ -60,6 +64,8 @@ export function parseSettings(raw: string | null): Settings {
     camera: CONFIG.camera.sizes.some(([, height]) => height === saved.camera) ? (saved.camera as number) : DEFAULTS.camera,
     name: typeof saved.name === 'string' ? cleanName(saved.name) : DEFAULTS.name,
     rules: parseRules(saved.rules),
+    agreed: flag('agreed'),
+    lens: typeof saved.lens === 'string' || saved.lens === null ? saved.lens : undefined,
   };
 }
 

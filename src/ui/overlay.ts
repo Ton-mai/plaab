@@ -1,6 +1,9 @@
 import { CONFIG } from '../config';
 import type { Point, Rect } from '../core/geometry';
 import { BONES, type Pose } from '../core/pose';
+import { quality } from '../quality';
+import { Impact } from './impact';
+import { Measure } from './measure';
 
 export const COLORS = {
   ink: '#15181b',
@@ -42,27 +45,49 @@ const NOTCH_HP = 25;
 /** วาดกรอบ หลอดเลือด ลำแสง และตัวเลขดาเมจทับวิดีโอ */
 export class Overlay {
   private readonly ctx: CanvasRenderingContext2D;
+  private readonly measure: Measure;
   width = 0;
   height = 0;
   /** หลอดเลือดและชื่อไม่ขึ้นไปสูงกว่านี้ จะได้ไม่จมอยู่หลังแถบบนจอ */
   headroom = 40;
+  private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
+    this.measure = new Measure(canvas);
+    this.measure.read();
   }
 
-  /** ปรับขนาดเมื่อจอหมุน จำกัดความละเอียดไว้ที่ 2 เท่าเพื่อประหยัด GPU */
+  /** ปรับขนาดเมื่อจอหมุนหรือความละเอียดเปลี่ยน */
   resize(): void {
-    const { clientWidth, clientHeight } = this.canvas;
-    const ratio = Math.min(window.devicePixelRatio || 1, 2);
-    const [w, h] = [Math.round(clientWidth * ratio), Math.round(clientHeight * ratio)];
+    const { width, height } = this.measure;
+    const { ratio } = quality;
+    const [w, h] = [Math.round(width * ratio), Math.round(height * ratio)];
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
     }
-    this.width = clientWidth;
-    this.height = clientHeight;
+    this.width = width;
+    this.height = height;
     this.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  }
+
+  /** วาดเอฟเฟกต์ตอนยิงทุกแบบหนึ่งครั้งใต้หน้าโหลด การ์ดจอเตรียมวิธีวาดไว้ก่อน นัดแรกจะได้ไม่สะดุด */
+  async rehearse(): Promise<void> {
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    this.resize();
+    const { centre } = this;
+    const from = { x: centre.x * 1.4, y: centre.y * 1.6 };
+    const now = performance.now();
+    for (const kind of ['body', 'head', 'wall', 'laser'] as const) for (const age of [0.08, 0.3, 0.6]) this.impact(new Impact(centre, kind, now - age * CONFIG.fx.impactMs, 1), now);
+    this.muzzleLight(from, 1);
+    this.tracer(from, centre, 0.4);
+    this.beam(from, centre, 1);
+    this.label('-19', centre.x, centre.y, 'left', 34);
+    // เฟรมแรกส่งคำสั่งวาด เฟรมถัดไปแปลว่าวาดเสร็จแล้ว
+    await frame();
+    await frame();
+    this.clear();
   }
 
   clear(): void {
@@ -247,25 +272,46 @@ export class Overlay {
     ctx.globalAlpha = 1;
   }
 
-  /** แนวกระสุนพุ่งจากปากกระบอกเข้าเป้า progress 0-1 */
+  /** กระสุนส่องแสงพุ่งจากปากกระบอกเข้าเป้า ใกล้หนา ไกลเรียว progress 0-1 */
   tracer(from: Point, to: Point, progress: number): void {
     const { ctx } = this;
-    const along = (k: number) => [from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k] as const;
-    const [tail, head] = [clamp(progress * 1.5 - 0.5, 0, 1), clamp(progress * 1.5, 0, 1)];
-    ctx.lineCap = 'round';
-    for (const [color, width, alpha] of [
-      [COLORS.accent, 6, 0.45],
-      ['#ffe2b8', 2.2, 1],
-    ] as const) {
-      ctx.globalAlpha = alpha;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
+    const [tail, head] = [clamp(progress * 1.7 - 0.45, 0, 1), clamp(progress * 1.7, 0, 1)];
+    if (tail >= 1) return;
+    const along = (k: number) => ({ x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k });
+    const [a, b] = [along(tail), along(head)];
+    const length = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+    const [nx, ny] = [-(to.y - from.y) / length, (to.x - from.x) / length];
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const [near, tint, alpha] of [[5.5, '255 110 30', 0.4], [1.9, '255 238 205', 0.95]] as const) {
+      const [wa, wb] = [near * (1 - tail * 0.85), near * (1 - head * 0.85)];
+      const g = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+      g.addColorStop(0, `rgb(${tint} / 0)`);
+      g.addColorStop(1, `rgb(${tint} / ${alpha})`);
+      ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.moveTo(...along(tail));
-      ctx.lineTo(...along(head));
-      ctx.stroke();
+      ctx.moveTo(a.x + nx * wa, a.y + ny * wa);
+      ctx.lineTo(b.x + nx * wb, b.y + ny * wb);
+      ctx.lineTo(b.x - nx * wb, b.y - ny * wb);
+      ctx.lineTo(a.x - nx * wa, a.y - ny * wa);
+      ctx.fill();
     }
-    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+
+  /** แสงไฟแลบส่องภาพรอบปากกระบอก วงเล็กและจาง เพราะไฟกะพริบถี่เต็มจอเป็นอันตรายกับบางคน */
+  muzzleLight(at: Point, strength: number): void {
+    if (this.reducedMotion.matches) return;
+    const { ctx } = this;
+    const radius = this.height * 0.4;
+    const g = ctx.createRadialGradient(at.x, at.y, 0, at.x, at.y, radius);
+    for (const [at, alpha] of [[0, 0.4], [0.25, 0.23], [0.5, 0.1], [0.75, 0.025], [1, 0]] as const) g.addColorStop(at, `rgb(255 184 104 / ${alpha * strength})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(at.x - radius, at.y - radius, radius * 2, radius * 2);
+  }
+
+  impact(impact: Impact, now: number): void {
+    impact.draw(this.ctx, now);
   }
 
   popup(p: Popup, now: number): void {

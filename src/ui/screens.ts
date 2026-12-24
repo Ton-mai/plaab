@@ -37,6 +37,7 @@ export function splashScreen(gun: GunView | null, onEnter: () => void): HTMLElem
 
 // ---- ข้อตกลง ----
 
+/** ขึ้นครั้งแรกของเครื่องเท่านั้น หลังจากนั้นเตือนสั้น ๆ ในหน้าโหลดและมีให้อ่านในวิธีเล่น */
 export function safetyScreen(onAccept: () => void, onBack: () => void): HTMLElement {
   const el = screen(
     'safety',
@@ -49,96 +50,13 @@ export function safetyScreen(onAccept: () => void, onBack: () => void): HTMLElem
        <li>${ICONS.warning}<div><b>ระวังสะดุด</b> มองทางก่อนขยับ อย่าวิ่งหรือเดินถอยหลังขณะมองจอ</div></li>
      </ul>
      <div class="foot">
-       <label class="agree"><input type="checkbox" /> <span>ทุกคนที่จะเล่นตกลงตามนี้แล้ว</span></label>
        <button class="text-button" data-id="back" type="button">กลับ</button>
-       <button class="main-button" data-id="accept" type="button" disabled>ไปต่อ</button>
+       <button class="main-button" data-id="accept" type="button">ทุกคนตกลงแล้ว</button>
      </div></section>`,
   );
-  const box = el.querySelector('input')!;
-  box.addEventListener('change', () => (button(el, 'accept').disabled = !box.checked));
   on(el, 'accept', onAccept);
   on(el, 'back', onBack);
   return el;
-}
-
-// ---- เตรียมเครื่อง ----
-
-export type PassState = 'todo' | 'busy' | 'ready' | 'problem';
-
-export interface PassesScreen {
-  el: HTMLElement;
-  setCamera(state: PassState, problem?: CameraProblem): void;
-  setDetector(state: PassState): void;
-}
-
-export interface PassesActions {
-  allowCamera: () => void;
-  retryDetector: () => void;
-  testSound: () => void;
-  next: () => void;
-}
-
-export function passesScreen(actions: PassesActions): PassesScreen {
-  const row = (id: string, icon: string, title: string, action: string) =>
-    `<li class="check check-${id}" data-check="${id}" data-state="todo">
-       <span class="check-icon">${icon}</span>
-       <div><h2>${title}</h2><p></p></div>
-       <button class="small-button" data-id="${id}" type="button">${action}</button>
-       <span class="done" role="img" aria-label="พร้อม">${ICONS.check}</span>
-     </li>`;
-  const el = screen(
-    'passes',
-    `<section class="panel">
-     <h1>${TICKS}เตรียมเครื่อง</h1>
-     <ul class="checks">
-       ${row('camera', ICONS.camera, 'กล้อง', 'อนุญาต')}
-       ${row('detector', ICONS.person, 'ตัวตรวจจับคน', 'โหลดใหม่')}
-       ${row('sound', ICONS.sound, 'เสียง', 'ลองเสียง')}
-     </ul>
-     <div class="foot">
-       <p>ไม่ขอไมโครโฟน และไม่ขอตำแหน่ง</p>
-       <button class="main-button" data-id="next" type="button" disabled>ไปต่อ</button>
-     </div></section>`,
-  );
-  const set = (id: string, state: PassState, text: string) => {
-    const item = el.querySelector<HTMLElement>(`[data-check=${id}]`)!;
-    item.dataset.state = state;
-    item.querySelector('p')!.textContent = text;
-  };
-  set('sound', 'todo', 'ถ้าไม่ได้ยิน ให้เพิ่มเสียงหรือปิดโหมดเงียบ');
-  on(el, 'camera', actions.allowCamera);
-  on(el, 'detector', actions.retryDetector);
-  on(el, 'sound', () => {
-    actions.testSound();
-    set('sound', 'ready', 'ถ้าไม่ได้ยิน ให้เพิ่มเสียงหรือปิดโหมดเงียบ');
-  });
-  on(el, 'next', actions.next);
-  return {
-    el,
-    setCamera(state, problem) {
-      button(el, 'next').disabled = state !== 'ready';
-      const text = {
-        todo: 'ภาพอยู่ในเครื่องนี้เท่านั้น ไม่บันทึก ไม่ส่งออก',
-        busy: 'กดอนุญาตเมื่อเบราว์เซอร์ถาม',
-        ready: 'ภาพอยู่ในเครื่องนี้เท่านั้น ไม่บันทึก ไม่ส่งออก',
-        problem: problem ? CAMERA_HELP[problem].join(' ') : '',
-      }[state];
-      set('camera', state, text);
-      if (state === 'problem') button(el, 'camera').textContent = 'ลองอีกครั้ง';
-    },
-    setDetector(state) {
-      set(
-        'detector',
-        state,
-        {
-          todo: '',
-          busy: 'กำลังโหลดราว 20 MB ครั้งแรกครั้งเดียว',
-          ready: 'ดูแค่ท่าทาง ไม่จดจำใบหน้า',
-          problem: 'โหลดไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วโหลดใหม่',
-        }[state],
-      );
-    },
-  };
 }
 
 // ---- หน้าแรก ----
@@ -318,7 +236,8 @@ export function openDialog(title: string, body: Node | string, actions: [label: 
   return dialog;
 }
 
-export const HELP_HTML = `<ol class="help">
+export const HELP_HTML = `<p><b>เล่นกับคนที่ยินยอม ในพื้นที่ส่วนตัว ห้ามเล็งคนแปลกหน้า และระวังสะดุด</b></p>
+<ol class="help">
   <li>ถือเครื่องแนวนอน ให้เห็นหัวและไหล่ของเพื่อนในภาพ</li>
   <li>วางเป้ากลางจอทับตัวเพื่อน เป้าเปลี่ยนสีเมื่อยิงโดนได้</li>
   <li>เลือกปืนที่หน้าแรกหรือในห้องรอ ปืนกลมือกับไรเฟิลกดค้างแล้วยิงรัว</li>
@@ -370,7 +289,7 @@ export function problemScreen(title: string, help: string, retryLabel: string, o
 export const CAMERA_HELP: Record<CameraProblem, [title: string, help: string]> = {
   insecure: ['ต้องเปิดผ่าน HTTPS', 'เบราว์เซอร์ให้ใช้กล้องเฉพาะลิงก์ที่ขึ้นต้นด้วย https:// ตรวจลิงก์แล้วเปิดใหม่'],
   unsupported: ['เบราว์เซอร์นี้ใช้กล้องไม่ได้', 'ถ้าเปิดลิงก์จากในแอปแชต ให้เลือกเปิดด้วย Chrome หรือ Safari แทน'],
-  denied: ['ยังไม่ได้อนุญาตให้ใช้กล้อง', 'เปิดการตั้งค่าของเว็บนี้ที่แถบที่อยู่ อนุญาตกล้อง แล้วลองอีกครั้ง'],
+  denied: ['ยังไม่ได้อนุญาตให้ใช้กล้อง', 'เปิดการตั้งค่าของเว็บนี้ที่แถบที่อยู่ ตั้งกล้องเป็นอนุญาต แล้วลองอีกครั้ง ตั้งครั้งเดียวจะไม่ถามอีก'],
   missing: ['ไม่พบกล้อง', 'ตรวจว่าเครื่องนี้มีกล้องและไม่ได้ปิดไว้ในการตั้งค่า'],
   busy: ['แอปอื่นใช้กล้องอยู่', 'ปิดแอปกล้องหรือวิดีโอคอล แล้วลองอีกครั้ง'],
   unknown: ['เปิดกล้องไม่สำเร็จ', 'ปิดแท็บนี้แล้วเปิดใหม่ ถ้ายังไม่ได้ให้รีสตาร์ตเครื่อง'],

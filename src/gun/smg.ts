@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { outline, type XY } from '../three/kit';
 import type { GunModel, ReloadMotion } from './model';
-import { Builder, cartridge, createMaterials, gloveHand, gripHand, muzzleFlash, paint, redDot, slab } from './parts';
+import { MuzzleFlash } from './flash';
+import { Builder, cartridge, createMaterials, gloveHand, gripHand, paint, redDot, slab } from './parts';
 
 /** ซองอยู่หน้าไก: ดึงออก ใส่ใหม่ แล้วตบคันรั้งด้านหน้า */
 const RELOAD: ReloadMotion = {
@@ -108,7 +109,7 @@ export function buildSmg(): GunModel {
   b.plate([[-2.5, 0.2], [-3.3, 0.2], [-3.3, 0.06], [-2.5, 0.06]], 0.4, m.shell, { radius: 0.04, bevel: 0.045 });
   b.build(stock);
 
-  const flash = muzzleFlash(root, muzzle.position, 0.62);
+  const flash = new MuzzleFlash(root, muzzle.position, { size: 0.88, lobes: 4, reach: 0.42, tongue: 1.4 });
   const left = gloveHand({ w: 0.24, h: 0.42 }, [2.2, 0, 0], [0, 0, 0], [-1.8, -9, -4.6]);
   const right = gripHand([-0.92, -0.98, 0], 0.28, [-5, -3.2, 1.6]);
   root.add(left.group, right.group);

@@ -1,10 +1,13 @@
 import type { Booth, ShotOutcome } from './booth';
 import { CONFIG } from './config';
 import { GUNS, type GunId, type GunSpec } from './core/guns';
+import { Governor } from './core/governor';
 import { Weapon } from './core/weapon';
 import type { Sound } from './fx/audio';
 import { vibrate } from './fx/haptics';
+import { quality } from './quality';
 import type { Hud } from './ui/hud';
+import { Impact, type ImpactKind } from './ui/impact';
 import { COLORS, type Overlay, type Popup } from './ui/overlay';
 
 /** ปืน ปุ่ม และลูปเกมที่ทุกโหมดใช้ร่วมกัน เป้าเป็นหน้าที่ของ Booth */
@@ -16,17 +19,20 @@ export class Game {
   private raf = 0;
   private running = false;
   private lastFrame = 0;
+  private lastStamp = 0;
   private fps = 0;
 
   private popups: Popup[] = [];
   private beamUntil = 0;
+  /** จุดที่กระสุนลง ลูกซองมีหลายจุด */
+  private impacts: Impact[] = [];
   private debug = false;
   private aiming = false;
   /** นิ้วยังกดปุ่มยิงอยู่ ปืนอัตโนมัติจะยิงต่อเอง */
   private held = false;
   private zoom = 1;
   private lastDebugAt = 0;
-  private slowFor = 0;
+  private readonly governor = new Governor();
   private lastShot = 'ยังไม่ได้ยิง';
 
   constructor(
@@ -36,7 +42,7 @@ export class Game {
     private readonly booth: Booth,
     private readonly sound: Sound,
     private readonly onPause: () => void,
-    /** จอกระตุกต่อเนื่อง เรียกซ้ำได้ถ้ายังไม่หาย */
+    /** ลดภาพแล้วจอยังกระตุก เรียกซ้ำได้ถ้ายังไม่หาย */
     private readonly onSlow: () => void = () => {},
   ) {
     this.spec = GUNS[gun];
@@ -87,6 +93,7 @@ export class Game {
     if (this.running) return;
     this.running = true;
     this.lastFrame = performance.now();
+    this.governor.reset();
     this.booth.start(this.lastFrame);
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -131,9 +138,11 @@ export class Game {
 
   // ---- ลูปหลัก ----
 
-  private readonly frame = (): void => {
+  private readonly frame = (stamp: number): void => {
     if (!this.running) return;
     this.raf = requestAnimationFrame(this.frame);
+    if (stamp - this.lastStamp < CONFIG.pacing.minFrameMs) return;
+    this.lastStamp = stamp;
     // ใช้ performance.now() แทนค่าที่ rAF ส่งมา เพื่อเทียบกับเวลาในตัวตรวจจับและปุ่มยิงได้ตรง
     const now = performance.now();
     const delta = now - this.lastFrame;
@@ -152,11 +161,14 @@ export class Game {
   };
 
   private watchSpeed(delta: number): void {
-    if (delta > 1000) return;
-    this.slowFor = 1000 / this.fps > CONFIG.pacing.slowFrameMs ? this.slowFor + delta : 0;
-    if (this.slowFor < CONFIG.camera.slowMs) return;
-    this.slowFor = 0;
-    this.onSlow();
+    switch (this.governor.update(delta, quality.canLower)) {
+      case 'graphics-down':
+        return quality.lower();
+      case 'graphics-up':
+        return quality.raise();
+      case 'camera-down':
+        return this.onSlow();
+    }
   }
 
   private updateZoom(delta: number): void {
@@ -199,13 +211,28 @@ export class Game {
     }
 
     // ตัดสินก่อนเล่นแรงถีบ เพื่อให้ตรงกับสิ่งที่ผู้เล่นเห็นตอนกด
+    const zone = this.booth.aimedAt(now);
     const outcome = this.booth.shoot(now);
     this.lastShot = outcome.log;
     this.sound.fire(this.gun);
     this.beamUntil = now + CONFIG.fx.beamMs;
+    this.land(this.gun === 'laser' ? 'laser' : (zone ?? 'wall'), now);
     this.hud.recoil();
     if (!outcome.damage) vibrate('fire');
     if (outcome.text) this.report(outcome);
+  }
+
+  /** ประกายและฝุ่นตรงจุดที่กระสุนลง */
+  private land(kind: ImpactKind, now: number): void {
+    const { centre } = this.overlay;
+    const scale = Math.sqrt(this.zoom);
+    const pellets = this.gun === 'shotgun' ? Math.ceil(6 * quality.detail) : 1;
+    const wide = pellets > 1 ? 34 * scale : 0;
+    for (let i = 0; i < pellets; i++) {
+      const [angle, far] = [Math.random() * Math.PI * 2, wide * Math.sqrt(Math.random())];
+      const at = { x: centre.x + Math.cos(angle) * far, y: centre.y + Math.sin(angle) * far };
+      this.impacts.push(new Impact(at, kind, now + CONFIG.fx.beamMs * 0.5, scale * (pellets > 1 ? 0.6 : 1), quality.detail));
+    }
   }
 
   /** ผลของนัดที่ยิงไปแล้ว โหมดห้องเรียกเมื่อเจ้าของห้องตัดสินเสร็จ */
@@ -238,7 +265,7 @@ export class Game {
   private reload(): void {
     const missing = this.spec.magazine - this.weapon.ammo;
     if (!this.running || !this.weapon.reload(performance.now())) return;
-    for (const [delay, cue] of this.hud.reload(this.spec.reloadMs, missing)) this.sound.cue(cue, delay);
+    for (const [delay, cue] of this.hud.reload(this.spec.reloadMs, missing)) this.sound.cue(cue, delay, this.gun);
     this.booth.reloaded?.();
   }
 
@@ -253,9 +280,15 @@ export class Game {
 
     if (now < this.beamUntil) {
       const left = (this.beamUntil - now) / CONFIG.fx.beamMs;
-      if (this.gun === 'laser') overlay.beam(hud.muzzle(), overlay.centre, left);
-      else overlay.tracer(hud.muzzle(), overlay.centre, 1 - left);
+      const muzzle = hud.muzzle();
+      if (this.gun === 'laser') overlay.beam(muzzle, overlay.centre, left);
+      else {
+        overlay.muzzleLight(muzzle, left ** 2);
+        overlay.tracer(muzzle, overlay.centre, 1 - left);
+      }
     }
+    this.impacts = this.impacts.filter((impact) => !impact.done(now));
+    for (const impact of this.impacts) overlay.impact(impact, now);
     this.popups = this.popups.filter((p) => now - p.bornAt < CONFIG.fx.popupMs);
     for (const p of this.popups) overlay.popup(p, now);
 
@@ -275,7 +308,7 @@ export class Game {
     debugPanel.textContent = [
       `จอ ${this.fps.toFixed(0)} FPS`,
       ...this.booth.debugLines(now),
-      `วิดีโอ ${video.videoWidth}x${video.videoHeight} จอ ${this.overlay.width}x${this.overlay.height} ซูม ${this.zoom.toFixed(1)}`,
+      `วิดีโอ ${video.videoWidth}x${video.videoHeight} จอ ${this.overlay.width}x${this.overlay.height} ซูม ${this.zoom.toFixed(1)} ภาพ ${quality.ratio}x`,
       `นัดล่าสุด: ${this.lastShot}`,
     ].join('\n');
   }

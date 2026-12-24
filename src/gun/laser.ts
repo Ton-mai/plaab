@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GUNS } from '../core/guns';
 import { canvasTexture, glowTexture, gripTexture, Kit, outline, slab, slanted, turned, V } from '../three/kit';
 import { WORDMARK } from '../ui/art';
+import type { Flash } from './flash';
 import type { GunModel, ReloadMotion } from './model';
 import { gloveHand, gripHand } from './parts';
 
@@ -212,12 +213,27 @@ export function buildLaser(): GunModel {
     return sprite;
   };
   const tip = halo(0.9, V(2.7, AXIS), 0.3);
-  const flash = new THREE.Group();
-  flash.position.copy(muzzle.position);
-  flash.visible = false;
-  root.add(flash);
-  const flashOuter = halo(2.8, V(0, 0), 0.95, flash);
-  halo(1.3, V(0, 0), 1, flash);
+  const spark = new THREE.Group();
+  spark.position.copy(muzzle.position);
+  spark.visible = false;
+  root.add(spark);
+  const flashOuter = halo(2.8, V(0, 0), 0.95, spark);
+  const flashCore = halo(1.3, V(0, 0), 1, spark);
+  const flash: Flash = {
+    group: spark,
+    size: 0.8,
+    ignite: () => (flashCore.material.rotation = Math.random() * Math.PI),
+    warm: (on) => void (spark.visible = on),
+    burn(age, small = 1) {
+      spark.visible = age >= 0 && age < 1;
+      if (!spark.visible) return 0;
+      const heat = 1 - age;
+      spark.scale.setScalar(small * (0.7 + heat * 0.5));
+      flashOuter.material.opacity = 0.95 * heat;
+      flashCore.material.opacity = heat;
+      return heat;
+    },
+  };
 
   const left = gloveHand({ w: 0.36, h: 0.4 }, [1.74, 0, 0], [0, 0, 0], [-1.8, -9, -4.6]);
   const right = gripHand([-0.8, -0.98, 0], 0.27, [-5, -3.2, 1.6], 1, { w: 0.23, h: 0.32 });

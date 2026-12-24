@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { canvasTexture, glowTexture, gripTexture, Kit, outline, pebble, slab as fineSlab, turned, V, type XY } from '../three/kit';
+import { canvasTexture, gripTexture, Kit, outline, pebble, slab as fineSlab, turned, V, type XY } from '../three/kit';
 import { WORDMARK } from '../ui/art';
 import type { Hand } from './model';
 import type { SkinColors } from './skins';
@@ -180,31 +180,6 @@ export function redDot(b: Builder, root: THREE.Object3D, x: number, y: number): 
   pane.position.set(x + 0.22, y + 0.38, 0);
   root.add(pane);
   b.add(new THREE.SphereGeometry(0.014, 12, 8), m.lit, x + 0.21, y + 0.38);
-}
-
-/** แสงปากกระบอก: sprite ถูกกว่า bloom เต็มจอมาก ห้ามใส่ไฟจริง เพราะเปิดปิดไฟแล้วทุกวัสดุต้องคอมไพล์ใหม่ เกมจะค้างตอนยิงนัดแรก */
-export function muzzleFlash(root: THREE.Object3D, at: THREE.Vector3, size: number, color = '#ffb45e'): THREE.Group {
-  const texture = glowTexture();
-  const flash = new THREE.Group();
-  flash.position.copy(at);
-  flash.visible = false;
-  const halo = (scale: number, opacity: number, tint: string) => {
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, color: tint, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending }));
-    sprite.scale.setScalar(scale * size);
-    sprite.renderOrder = 3;
-    flash.add(sprite);
-  };
-  halo(3, 0.9, color);
-  halo(1.3, 1, '#fff3d6');
-  // เปลวแฉก ให้ต่างจากดวงไฟกลม ๆ
-  const flame = new THREE.MeshBasicMaterial({ color: '#ffd9a0', transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
-  for (let i = 0; i < 5; i++) {
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.12 * size, (i ? 0.7 : 1.5) * size, 8, 1, true).rotateZ(-Math.PI / 2).translate(((i ? 0.35 : 0.75) + 0.05) * size, 0, 0), flame);
-    if (i) spike.rotation.set((i * Math.PI) / 2, 0, 0.95, 'XYZ');
-    flash.add(spike);
-  }
-  root.add(flash);
-  return flash;
 }
 
 /** ปลอกหรือลูกกระสุน ชี้ +X ปลายหัวอยู่ที่ length */

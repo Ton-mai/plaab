@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { quality } from '../quality';
 
 export interface Studio {
   renderer: THREE.WebGLRenderer;
@@ -10,18 +11,27 @@ export interface Studio {
  * ฉากพร้อมไฟสตูดิโอสีขาว ใช้ร่วมกันทั้งปืนและโดรน จะได้ดูเป็นของชุดเดียวกัน 
  * เงาทำให้เห็นชั้นของเกราะ แต่ต้องวาดฉากซ้ำ จึงเปิดเฉพาะปืนซึ่งไม่ได้วาดทุกเฟรมตอนเล่น
  * โยน error ถ้าไม่มี WebGL
+ * @param onRestore มือถืออาจยึดการ์ดจอคืนตอนแรมไม่พอ ได้กลับมาแล้วต้องวาดใหม่
  */
-export function createStudio({ shadows = false } = {}): Studio {
+export function createStudio(onRestore: () => void, { shadows = false } = {}): Studio {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1;
   renderer.domElement.setAttribute('aria-hidden', 'true');
 
   const scene = new THREE.Scene();
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  // แสงรอบตัวเป็นภาพที่การ์ดจอวาดเอง หายไปพร้อมการ์ดจอ ส่วนโมเดลกับลวดลาย three.js ส่งให้ใหม่เอง
+  const surround = () => {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+  };
+  surround();
   scene.environmentIntensity = 0.62;
-  pmrem.dispose();
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    surround();
+    onRestore();
+  });
 
   const light = (color: string, intensity: number, x: number, y: number, z: number) => {
     const l = new THREE.DirectionalLight(color, intensity);
@@ -33,7 +43,7 @@ export function createStudio({ shadows = false } = {}): Studio {
   if (shadows) {
     renderer.shadowMap.enabled = true;
     key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.mapSize.setScalar(quality.shadowSize);
     key.shadow.normalBias = 0.015;
     key.shadow.radius = 3;
     Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 18 });

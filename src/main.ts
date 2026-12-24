@@ -15,14 +15,14 @@ import { installOffer, promptInstall } from './pwa/install';
 import { startOffline } from './pwa/offline';
 import { RoomBooth } from './room-booth';
 import { RoomFlow } from './room-flow';
-import { settings } from './settings';
+import { saveSettings, settings } from './settings';
 import { Hud } from './ui/hud';
 import { kitPicture } from './ui/pictures';
 import { Overlay } from './ui/overlay';
 import { lockZoom } from './ui/zoom-lock';
 import {
-  CAMERA_HELP, HELP_HTML, HOME_SCREEN_HTML, homeScreen, loadingScreen, modesScreen, openDialog, passesScreen, problemScreen,
-  safetyScreen, settingsList, splashScreen,
+  CAMERA_HELP, HELP_HTML, HOME_SCREEN_HTML, homeScreen, loadingScreen, modesScreen, openDialog, problemScreen, safetyScreen,
+  settingsList, splashScreen,
 } from './ui/screens';
 import { askCameraPermission, Camera, CameraError } from './vision/camera';
 import { createDetector, type Detector } from './vision/detector';
@@ -54,6 +54,10 @@ function show(el: HTMLElement): void {
   app.replaceChildren(el);
 }
 
+/** ยังไม่เคยเก็บเกมลงเครื่อง ต้องโหลดตัวตรวจจับราว 20 MB */
+const firstVisit = !navigator.serviceWorker?.controller;
+const DETECTOR_NOTE = firstVisit ? 'กำลังเตรียมตัวตรวจจับคน ครั้งแรกโหลดนานหน่อย' : 'กำลังเตรียมตัวตรวจจับคน';
+
 /** หน้าเปิดเกมยังไม่มีอะไรให้เสีย จึงโหลดหน้าใหม่เพื่ออัปเดตได้ */
 const onSplash = () => document.querySelector('.screen-splash') !== null;
 
@@ -75,7 +79,7 @@ function loadDetector(): Promise<Detector> {
   return detector;
 }
 
-// ---- ลำดับหน้าจอ: เปิดเกม > ข้อตกลง > เตรียมเครื่อง > หน้าแรก > เลือกโหมด > เกม ----
+// ---- ลำดับหน้าจอ: เปิดเกม > ข้อตกลง (ครั้งแรกครั้งเดียว) > หน้าแรก > เลือกโหมด > เกม ----
 
 function goSplash(): void {
   gun?.unmount();
@@ -83,66 +87,25 @@ function goSplash(): void {
   const el = splashScreen(gun, () => {
     sound.unlock();
     void enterLandscape();
-    goSafety();
+    // เริ่มโหลดโมเดลก่อนถึงตอนใช้ ถ้าพลาดจะลองใหม่และบอกปัญหาตอนเข้าเกม
+    loadDetector().catch(() => {});
+    backdrop ??= gun?.backdrop();
+    if (backdrop) document.documentElement.style.setProperty('--room', `url(${backdrop})`);
+    if (settings.agreed) goIn();
+    else show(safetyScreen(agree, goSplash));
   });
   app.replaceChildren(el);
 }
 
-function goSafety(): void {
-  // เริ่มโหลดโมเดลระหว่างที่อ่านข้อตกลง ถ้าพลาดหน้าเตรียมเครื่องจะบอกเอง
-  loadDetector().catch(() => {});
-  backdrop ??= gun?.backdrop();
-  if (backdrop) document.documentElement.style.setProperty('--room', `url(${backdrop})`);
-  show(safetyScreen(() => void goPasses(), goSplash));
+function agree(): void {
+  saveSettings({ agreed: true });
+  goIn();
 }
 
-async function goPasses(): Promise<void> {
-  const passes = passesScreen({
-    allowCamera: () => void askCamera(),
-    retryDetector: () => void watchDetector(),
-    testSound: () => {
-      sound.unlock();
-      sound.fire(settings.gun);
-    },
-    // เปิดจากลิงก์ที่เพื่อนส่งมา ไปหน้าเข้าห้องเลย
-    next: () => (invited ? rooms.enter(invited) : goHome()),
-  });
-
-  const askCamera = async () => {
-    passes.setCamera('busy');
-    try {
-      await askCameraPermission();
-      passes.setCamera('ready');
-    } catch (error) {
-      console.error(error);
-      passes.setCamera('problem', error instanceof CameraError ? error.problem : 'unknown');
-    }
-  };
-  const watchDetector = async () => {
-    passes.setDetector('busy');
-    try {
-      await loadDetector();
-      passes.setDetector('ready');
-    } catch (error) {
-      console.error(error);
-      passes.setDetector('problem');
-    }
-  };
-
-  passes.setCamera('todo');
-  show(passes.el);
-  void watchDetector();
-  const permission = await cameraPermission();
-  if (permission === 'granted') passes.setCamera('ready');
-  else if (permission === 'denied') passes.setCamera('problem', 'denied');
-}
-
-async function cameraPermission(): Promise<PermissionState | null> {
-  try {
-    return (await navigator.permissions.query({ name: 'camera' as PermissionName })).state;
-  } catch {
-    return null; // เบราว์เซอร์ไม่บอก ให้ผู้เล่นกดขอเอง
-  }
+/** เปิดจากลิงก์ที่เพื่อนส่งมา ไปหน้าเข้าห้องเลย */
+function goIn(): void {
+  if (invited) rooms.enter(invited);
+  else goHome();
 }
 
 function goHome(): void {
@@ -176,6 +139,12 @@ const rooms = new RoomFlow(gun, {
   closeGame: endSession,
   keepAwake: () => void keepAwake(),
   askSensors: () => askMotionPermission().then(() => hasCompass()),
+  askCamera: () =>
+    askCameraPermission().catch((error: unknown) => {
+      console.error(error);
+      const [title, help] = CAMERA_HELP[error instanceof CameraError ? error.problem : 'unknown'];
+      openDialog(title, `<p>${help}</p>`);
+    }),
   touched: () => {
     sound.unlock();
     void enterLandscape();
@@ -248,6 +217,7 @@ async function openSession(
   }
 
   const overlay = new Overlay(hud.canvas);
+  await Promise.all([sound.prepare(gunId), overlay.rehearse()]);
   let booth: Booth;
   try {
     booth = await openBooth(hud, overlay, loading.say, GUNS[gunId]);
@@ -277,12 +247,12 @@ async function openSession(
 }
 
 async function openRoom(room: Room, body: BodySense, hud: Hud, overlay: Overlay, say: (text: string) => void, spec: GunSpec): Promise<Booth> {
-  say('กำลังเตรียมตัวตรวจจับคน');
+  say(DETECTOR_NOTE);
   return new RoomBooth(hud, overlay, await loadDetector(), room, body, sound, spec, new FirstAid(kitPicture(gun)));
 }
 
 async function openPeople(hud: Hud, overlay: Overlay, say: (text: string) => void, spec: GunSpec): Promise<Booth> {
-  say('กำลังเตรียมตัวตรวจจับคน');
+  say(DETECTOR_NOTE);
   return new PeopleBooth(hud.video, overlay, await loadDetector(), new BodySense(), spec);
 }
 

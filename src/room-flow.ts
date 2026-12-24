@@ -18,6 +18,8 @@ export interface RoomFlowHost {
   keepAwake(): void;
   /** ขอใช้เซนเซอร์และเช็กว่าใช้ได้ไหม ต้องเรียกในจังหวะที่แตะปุ่ม */
   askSensors(): Promise<boolean>;
+  /** ให้อนุญาตกล้องตั้งแต่ห้องรอ ทุกคนจะได้เริ่มพร้อมกัน */
+  askCamera(): Promise<void>;
   /** เสียงและเต็มจอต้องขอตอนที่ผู้เล่นแตะปุ่ม */
   touched(): void;
   exit(): void;
@@ -55,7 +57,10 @@ export class RoomFlow {
         void sensors.then((works) => {
           room.setCompass(works);
           // iPhone ต้องได้อนุญาตก่อนจึงฟังเซนเซอร์ได้
-          if (this.room === room) this.body?.start();
+          if (this.room !== room) return;
+          this.body?.start();
+          // ถามทีละเรื่อง หน้าต่างขออนุญาตจะได้ไม่ซ้อนกัน
+          void this.host.askCamera();
         });
       } catch (error) {
         console.warn(error);
