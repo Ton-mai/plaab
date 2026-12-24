@@ -31,7 +31,7 @@ export class Game {
     private readonly booth: Booth,
     private readonly sound: Sound,
     private readonly onPause: () => void,
-    /** จอกระตุกต่อเนื่อง เรียกครั้งเดียว */
+    /** จอกระตุกต่อเนื่อง เรียกซ้ำได้ถ้ายังไม่หาย */
     private readonly onSlow: () => void = () => {},
   ) {
     const { signal } = this.listeners;
@@ -123,10 +123,10 @@ export class Game {
   };
 
   private watchSpeed(delta: number): void {
-    if (delta > 1000 || this.slowFor === Infinity) return;
+    if (delta > 1000) return;
     this.slowFor = 1000 / this.fps > CONFIG.pacing.slowFrameMs ? this.slowFor + delta : 0;
     if (this.slowFor < CONFIG.camera.slowMs) return;
-    this.slowFor = Infinity;
+    this.slowFor = 0;
     this.onSlow();
   }
 

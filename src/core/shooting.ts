@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { contains, distanceToRect, type Point, type Rect } from './geometry';
+import { contains, distanceToCapsule, distanceToRect, type Capsule, type Point, type Rect } from './geometry';
 
 export type Zone = 'head' | 'body';
 
@@ -7,6 +7,7 @@ export interface ShotTarget {
   id: number;
   head: Rect | null;
   body: Rect | null;
+  limbs?: readonly Capsule[];
   /** ขนาดตัวในภาพ คนที่ใหญ่กว่าถือว่าอยู่ใกล้กว่าและบังคนข้างหลัง */
   size: number;
   /** อายุของผลตรวจจับที่ใช้สร้างกรอบนี้ */
@@ -53,26 +54,25 @@ export function evaluateShot(input: ShotInput): ShotResult {
     return { hit: false, reason: 'stale', ageMs: Math.min(...targets.map((t) => t.ageMs)) };
   }
 
-  const front = fresh
+  let front = fresh
     .filter((t) => zoneAt(t, aim) !== null)
     .reduce<ShotTarget | null>((best, t) => (!best || t.size > best.size ? t : best), null);
 
   if (!front) {
-    let nearest: ShotTarget | null = null;
-    let distance = Infinity;
-    for (const t of fresh) {
-      const d = distanceToTarget(t, aim);
-      if (d < distance) {
-        nearest = t;
-        distance = d;
-      }
-    }
-    return nearest
-      ? { hit: false, reason: 'outside', targetId: nearest.id, distance }
-      : { hit: false, reason: 'no-people' };
+    const near = fresh
+      .map((t) => ({ t, distance: distanceToTarget(t, aim) }))
+      .filter(({ distance }) => Number.isFinite(distance))
+      .sort((a, b) => a.distance / a.t.size - b.distance / b.t.size);
+    const [first, second] = near;
+    if (!first) return { hit: false, reason: 'no-people' };
+    // เฉียดนิดเดียวให้นับ เพราะภาพ มือ และตัวคนขยับไม่ตรงกันเป๊ะ
+    const { assist, assistAlone } = CONFIG.hit;
+    const between = second !== undefined && second.distance <= second.t.size * assistAlone;
+    if (between || first.distance > first.t.size * assist) return { hit: false, reason: 'outside', targetId: first.t.id, distance: first.distance };
+    front = first.t;
   }
 
-  const zone = zoneAt(front, aim)!;
+  const zone = zoneAt(front, aim) ?? 'body';
   if (front.unsure) return { hit: false, reason: 'unsure', targetId: front.id, zone };
   if (front.out) return { hit: false, reason: 'already-out', targetId: front.id };
   return { hit: true, targetId: front.id, zone, damage: CONFIG.damage[zone] };
@@ -82,12 +82,13 @@ export function evaluateShot(input: ShotInput): ShotResult {
 function zoneAt(t: ShotTarget, aim: Point): Zone | null {
   if (t.head && contains(t.head, aim)) return 'head';
   if (t.body && contains(t.body, aim)) return 'body';
-  return null;
+  return t.limbs?.some((limb) => distanceToCapsule(limb, aim) === 0) ? 'body' : null;
 }
 
 function distanceToTarget(t: ShotTarget, aim: Point): number {
   return Math.min(
     t.head ? distanceToRect(t.head, aim) : Infinity,
     t.body ? distanceToRect(t.body, aim) : Infinity,
+    ...(t.limbs ?? []).map((limb) => distanceToCapsule(limb, aim)),
   );
 }

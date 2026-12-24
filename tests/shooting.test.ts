@@ -22,7 +22,28 @@ describe('evaluateShot', () => {
   });
 
   it('นอกกรอบ บอกระยะที่พลาด', () => {
-    expect(shoot(140, 100, [target()])).toEqual({ hit: false, reason: 'outside', targetId: 1, distance: 10 });
+    expect(shoot(150, 100, [target()])).toEqual({ hit: false, reason: 'outside', targetId: 1, distance: 20 });
+  });
+
+  it('เฉียดนิดเดียวนับว่าโดนตัว แต่คนที่เป้าทับตรง ๆ มาก่อนเสมอ', () => {
+    expect(shoot(140, 100, [target()])).toMatchObject({ hit: true, zone: 'body' });
+    const beside = target({ id: 2, size: 50, body: rect(135, 25, 60, 200), head: null });
+    expect(shoot(138, 100, [target({ size: 300 }), beside])).toMatchObject({ targetId: 2 });
+  });
+
+  it('เป้าอยู่ตรงช่องว่างระหว่างสองคน ไม่ลงใครเลย', () => {
+    const other = target({ id: 2, head: null, body: rect(160, 25, 60, 200) });
+    expect(shoot(140, 100, [target(), other])).toMatchObject({ hit: false, reason: 'outside' });
+    expect(shoot(140, 100, [target(), { ...other, body: rect(300, 25, 60, 200) }])).toMatchObject({ hit: true, targetId: 1 });
+  });
+
+  it('เฉียดคนที่ยังไม่รู้ว่าเป็นใคร ยังคงไม่ลดเลือดใคร', () => {
+    expect(shoot(140, 100, [target({ unsure: true })])).toMatchObject({ hit: false, reason: 'unsure', zone: 'body' });
+  });
+
+  it('แขนที่ยื่นออกมาก็โดน', () => {
+    const limbs = [{ a: { x: 130, y: 60 }, b: { x: 260, y: 60 }, radius: 10 }];
+    expect(shoot(250, 65, [target({ limbs })])).toMatchObject({ hit: true, zone: 'body' });
   });
 
   it('สองคนซ้อนกัน โดนคนที่อยู่ใกล้กล้องกว่า แม้คนหลังจะเป็นหัว', () => {
@@ -48,7 +69,7 @@ describe('evaluateShot', () => {
   });
 
   it('คนที่มีแต่กรอบลำตัว', () => {
-    expect(shoot(100, 10, [target({ head: null })])).toMatchObject({ hit: false, reason: 'outside' });
+    expect(shoot(100, 5, [target({ head: null })])).toMatchObject({ hit: false, reason: 'outside' });
   });
 
   it('ครบเส้นทาง: จุดร่างกายในวิดีโอ ไปกรอบบนจอที่ถูกครอป ไปผลยิง', () => {

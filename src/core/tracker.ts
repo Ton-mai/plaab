@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { afterTurn, distance, type Gaze, type Lens, type Rect } from './geometry';
+import { afterTurn, distance, type Gaze, type Lens, type Point, type Rect } from './geometry';
 import { buildHitbox, type Hitbox } from './hitbox';
 import type { Pose } from './pose';
 
@@ -38,10 +38,17 @@ export function carried(track: Track, { gaze, lens }: Camera): Pick<Track, 'pose
   const to = afterTurn(box.center, track.gaze, gaze, lens);
   const dx = to.x - box.center.x;
   const dy = to.y - box.center.y;
-  const move = (r: Rect | null) => r && { ...r, x: r.x + dx, y: r.y + dy };
+  const shift = <T extends Point>(p: T): T => ({ ...p, x: p.x + dx, y: p.y + dy });
+  const move = (r: Rect | null) => r && shift(r);
   return {
-    pose: pose.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })),
-    box: { ...box, center: to, head: move(box.head), body: move(box.body) },
+    pose: pose.map(shift),
+    box: {
+      ...box,
+      center: to,
+      head: move(box.head),
+      body: move(box.body),
+      limbs: box.limbs.map(({ a, b, radius }) => ({ a: shift(a), b: shift(b), radius })),
+    },
     gaze,
   };
 }

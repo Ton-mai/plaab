@@ -1,7 +1,8 @@
 import { CONFIG } from '../config';
-import { centerCrop, type Rect } from '../core/geometry';
+import { Doubt } from '../core/doubt';
+import type { Rect } from '../core/geometry';
+import { openLink, type Link } from './link';
 import type { Delegate, EngineOptions, EngineResult } from './pose-engine';
-import type { FromWorker, ToWorker } from './protocol';
 
 export interface DetectorInfo {
   thread: 'worker' | 'main';
@@ -11,7 +12,7 @@ export interface DetectorInfo {
 export interface Detector {
   readonly info: DetectorInfo;
   /** ส่งได้ทีละเฟรม ถ้าเฟรมก่อนยังไม่เสร็จจะต่อคิว */
-  detect(video: HTMLVideoElement, timestamp: number, zoom: number): Promise<Detection>;
+  detect(video: HTMLVideoElement, region: Rect): Promise<Detection>;
 }
 
 export interface Detection extends EngineResult {
@@ -45,92 +46,80 @@ export async function createDetector(prefs: DetectorPreferences = {}): Promise<D
 class WorkerDetector implements Detector {
   /** ออกจากเกมแล้วเข้าใหม่เร็ว ๆ เฟรมค้างของเกมก่อนต้องจบก่อน */
   private last: Promise<unknown> = Promise.resolve();
-  private pending: { resolve: (r: EngineResult) => void; reject: (e: Error) => void } | null = null;
-  /** worker พังหรือค้าง เปิดตัวใหม่ก่อนตรวจเฟรมถัดไป */
-  private broken = false;
+  private readonly doubt = new Doubt();
+  /** ตัวบน CPU เปิดเฉพาะตอนสงสัยว่า GPU เพี้ยน ทำงานแยก ตัวหลักไม่ต้องรอ */
+  private witness: Link | null = null;
+  private asking = false;
+  private canAsk = true;
+  /** พิสูจน์แล้วว่าดีกว่าตัวหลัก เริ่มใช้เฟรมถัดไป */
+  private better: Link | null = null;
 
   private constructor(
-    private worker: Worker,
+    private link: Link,
     private readonly options: EngineOptions,
     readonly info: DetectorInfo,
-  ) {
-    this.listen();
-  }
-
-  private listen(): void {
-    this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
-      if (data.type === 'result') {
-        this.info.delegate = data.delegate;
-        this.pending?.resolve(data);
-      } else if (data.type === 'frame-failed') {
-        this.pending?.reject(new Error(data.message));
-      }
-      this.pending = null;
-    };
-    this.worker.onerror = (event) => this.fail(event.message);
-  }
-
-  private fail(message: string): void {
-    this.broken = true;
-    this.pending?.reject(new Error(message));
-    this.pending = null;
-  }
+  ) {}
 
   static async create(options: EngineOptions): Promise<WorkerDetector> {
-    const { worker, delegate } = await openWorker(options);
-    return new WorkerDetector(worker, options, { thread: 'worker', delegate });
+    const link = await openLink(options);
+    return new WorkerDetector(link, options, { thread: 'worker', delegate: link.delegate });
   }
 
-  private async replace(): Promise<void> {
-    this.worker.terminate();
-    const { worker, delegate } = await openWorker(this.options);
-    this.worker = worker;
-    this.info.delegate = delegate;
-    this.listen();
-    this.broken = false;
-  }
-
-  detect(video: HTMLVideoElement, timestamp: number, zoom: number): Promise<Detection> {
-    const result = this.last.then(() => this.send(video, timestamp, zoom));
+  detect(video: HTMLVideoElement, region: Rect): Promise<Detection> {
+    const result = this.last.then(() => this.send(video, region));
     this.last = result.catch(() => {});
     return result;
   }
 
-  private async send(video: HTMLVideoElement, timestamp: number, zoom: number): Promise<Detection> {
-    if (this.broken) await this.replace();
-    const region = regionOf(video, zoom);
-    const bitmap = await captureFrame(video, region);
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.fail('ตัวตรวจจับไม่ตอบ'), CONFIG.detector.timeoutMs);
-      this.pending = {
-        resolve: (r) => {
-          clearTimeout(timer);
-          resolve({ ...r, region });
-        },
-        reject: (error) => {
-          clearTimeout(timer);
-          reject(error);
-        },
-      };
-      this.worker.postMessage({ type: 'frame', bitmap, timestamp } satisfies ToWorker, [bitmap]);
-    });
+  private async send(video: HTMLVideoElement, region: Rect): Promise<Detection> {
+    // GPU ค้างหรือพังครั้งหนึ่งแล้วมักเป็นอีก ใช้ CPU ไปเลย
+    if (this.better || this.link.broken) {
+      this.link.close();
+      const spare = this.better ?? (this.asking ? null : this.witness);
+      if (spare === this.witness) this.witness = null;
+      this.better = null;
+      this.link = spare ?? (await openLink({ ...this.options, delegate: 'CPU' }));
+      this.info.delegate = this.link.delegate;
+    }
+    const result = await this.link.run(await captureFrame(video, region));
+    if (this.link.delegate === 'GPU') this.check(video, result.turns.length > 0);
+    return { ...result, region };
   }
-}
 
-function openWorker(options: EngineOptions): Promise<{ worker: Worker; delegate: Delegate }> {
-  const worker = new Worker(new URL('./pose-worker.ts', import.meta.url), { type: 'module' });
-  return new Promise((resolve, reject) => {
-    const fail = (message: string) => {
-      worker.terminate();
-      reject(new Error(message));
-    };
-    worker.onerror = (event) => fail(event.message || 'โหลด worker ไม่สำเร็จ');
-    worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
-      if (data.type === 'ready') resolve({ worker, delegate: data.delegate });
-      else if (data.type === 'init-failed') fail(data.message);
-    };
-    worker.postMessage({ type: 'init', options } satisfies ToWorker);
-  });
+  /** GPU ไม่เห็นใครนาน ให้ CPU ดูภาพตอนนี้ด้วย ถ้า CPU เห็นคนซ้ำ ๆ เปลี่ยนไปใช้ CPU */
+  private check(video: HTMLVideoElement, seen: boolean): void {
+    // บอกทุกครั้งที่ GPU เห็นคน แม้ยังรอ CPU อยู่ คำตอบที่ค้างจะได้ไม่ถูกนับ
+    if (seen) this.doubt.clear();
+    if (this.asking || !this.canAsk) return;
+    if (seen) this.dismiss();
+    else if (this.doubt.shouldAsk(performance.now())) void this.ask(video);
+  }
+
+  private async ask(video: HTMLVideoElement): Promise<void> {
+    this.asking = true;
+    try {
+      this.witness ??= await openLink({ ...this.options, delegate: 'CPU' });
+      const whole = { x: 0, y: 0, width: video.videoWidth, height: video.videoHeight };
+      if (!whole.width) return;
+      const { turns } = await this.witness.run(await captureFrame(video, whole));
+      if (!this.doubt.answer(turns.length > 0)) return;
+      console.warn('GPU ไม่เห็นคนที่ CPU เห็น เปลี่ยนไปใช้ CPU');
+      this.better = this.witness;
+      this.witness = null;
+    } catch (error) {
+      console.warn('ให้ CPU ช่วยดูไม่ได้', error);
+      this.canAsk = false;
+      this.dismiss();
+    } finally {
+      this.asking = false;
+      if (this.link.delegate === 'CPU') this.dismiss();
+    }
+  }
+
+  private dismiss(): void {
+    this.witness?.close();
+    this.witness = null;
+  }
 }
 
 async function createMainThreadDetector(options: EngineOptions): Promise<Detector> {
@@ -139,13 +128,13 @@ async function createMainThreadDetector(options: EngineOptions): Promise<Detecto
   const info: DetectorInfo = { thread: 'main', delegate: engine.delegate };
   return {
     info,
-    async detect(video, timestamp, zoom) {
-      // เครื่องเก่าที่ไม่มี createImageBitmap ตรวจทั้งภาพ ซูมแล้วยังเล่นได้แต่ไม่ชัดขึ้น
-      const canCrop = zoom > 1 && typeof createImageBitmap !== 'undefined';
-      const region = regionOf(video, canCrop ? zoom : 1);
+    async detect(video, wanted) {
+      // เครื่องเก่าที่ไม่มี createImageBitmap ตรวจได้แต่ทั้งภาพ
+      const canCrop = typeof createImageBitmap !== 'undefined';
+      const region = canCrop ? wanted : { x: 0, y: 0, width: video.videoWidth, height: video.videoHeight };
       const frame = canCrop ? await captureFrame(video, region) : video;
       try {
-        return { ...engine.detect(frame, timestamp), region };
+        return { ...engine.detect(frame), region };
       } catch (error) {
         await engine.fallBackToCpu();
         info.delegate = engine.delegate;
@@ -157,17 +146,18 @@ async function createMainThreadDetector(options: EngineOptions): Promise<Detecto
   };
 }
 
-function regionOf(video: HTMLVideoElement, zoom: number): Rect {
-  return centerCrop({ width: video.videoWidth, height: video.videoHeight }, zoom);
-}
+let shrinker: OffscreenCanvasRenderingContext2D | null | undefined;
 
-/** ตัดเฉพาะส่วนที่ต้องตรวจและย่อก่อนส่ง ลดงานคัดลอก */
-function captureFrame(video: HTMLVideoElement, region: Rect): Promise<ImageBitmap> {
+/** ตัดเฉพาะส่วนที่ต้องตรวจและย่อก่อนส่ง ย่อด้วย canvas ซึ่งใช้ GPU ไม่ต้องคัดลอกภาพกล้องทั้งใบ */
+async function captureFrame(video: HTMLVideoElement, region: Rect): Promise<ImageBitmap> {
   const { x, y, width: w, height: h } = region;
   const scale = Math.min(1, CONFIG.detector.inputLongSide / Math.max(w, h));
-  return createImageBitmap(video, x, y, w, h, {
-    resizeWidth: Math.round(w * scale),
-    resizeHeight: Math.round(h * scale),
-    resizeQuality: 'low',
-  });
+  const [width, height] = [Math.round(w * scale), Math.round(h * scale)];
+  shrinker ??= typeof OffscreenCanvas === 'undefined' ? null : new OffscreenCanvas(width, height).getContext('2d', { alpha: false });
+  if (!shrinker) return createImageBitmap(video, x, y, w, h, { resizeWidth: width, resizeHeight: height, resizeQuality: 'low' });
+  const { canvas } = shrinker;
+  if (canvas.width !== width || canvas.height !== height) [canvas.width, canvas.height] = [width, height];
+  shrinker.imageSmoothingQuality = 'medium';
+  shrinker.drawImage(video, x, y, w, h, 0, 0, width, height);
+  return canvas.transferToImageBitmap();
 }

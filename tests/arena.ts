@@ -19,6 +19,8 @@ export interface ArenaOptions {
   detect: number;
   /** มีคนนอกเดินอยู่ในห้องกี่คน */
   strangers: number;
+  /** แต่ละรอบตรวจดูคนละส่วนของภาพแบบ Scanner: ทั้งภาพ เฉพาะคนที่รู้จัก แล้วกลางจอ คนไกลเห็นเฉพาะตอนส่อง */
+  scan: boolean;
   use: { facing: boolean; mutual: boolean; walking: boolean };
   /** นัดที่ยังไม่รู้ว่าใคร รอหลักฐานต่อได้กี่วินาที */
   wait: number;
@@ -26,7 +28,7 @@ export interface ArenaOptions {
 }
 
 export const TYPICAL: ArenaOptions = {
-  players: 3, seconds: 120, seed: 1, driftPerMinute: 1.5, compassError: 20, poseError: 25, poseFlip: 0.06, gripError: 12, detect: 0.88, strangers: 0, wait: 0.7,
+  players: 3, seconds: 120, seed: 1, driftPerMinute: 1.5, compassError: 20, poseError: 25, poseFlip: 0.06, gripError: 12, detect: 0.88, strangers: 0, wait: 0.7, scan: false,
   use: { facing: true, mutual: true, walking: true },
 };
 
@@ -35,6 +37,9 @@ export interface Tally { right: number; unsure: number; wrong: number; strangerH
 const RAD = Math.PI / 180;
 const STEP = 0.125;
 const HALF_FOV = 33 * RAD;
+/** ครึ่งมุมของจัตุรัสกลางจอ และระยะที่ภาพเต็มยังเห็นคน (เมตร) */
+const CENTRE_FOV = 18 * RAD;
+const FULL_RANGE = 4.5;
 
 interface Body { x: number; z: number; yaw: number; goal: [number, number]; walk: boolean; until: number; mode: 'aim' | 'run' | 'down'; target: number; grip: number; offset: number; north: number | null; drift: number; poseErr: number; flipUntil: number; blindUntil: number; height: number; phone: number; stepErr: boolean; stepUntil: number }
 
@@ -50,13 +55,14 @@ export function play(o: ArenaOptions): Tally {
   for (const b of bodies) if (o.compassError !== null) b.north = normal() * o.compassError * RAD - b.offset;
   const eyes = Array.from({ length: o.players }, (_, me) => {
     const ids = bodies.map((_, i) => i).filter((i) => i !== me && i < o.players);
-    return { ids, recognizer: new Recognizer(ids, { ...CONFIG.recognition, ...o.cfg } as typeof CONFIG.recognition), tracks: new Map<number, number>(), lost: new Map<number, number>(), next: 1 };
+    return { ids, recognizer: new Recognizer(ids, { ...CONFIG.recognition, ...o.cfg } as typeof CONFIG.recognition), tracks: new Map<number, number>(), lost: new Map<number, number>(), next: 1, told: [] as { t: number; halfFov: number; sees: Map<number, { bearing: number; range: number }> }[] };
   });
   const tally: Tally = { right: 0, unsure: 0, wrong: 0, strangerHit: 0, strangerMissed: 0 };
   let sent: (Sense | null)[] = [];
   const pending: { me: number; who: number; track: number; until: number }[] = [];
 
-  for (let t = 0; t < o.seconds; t += STEP) {
+  for (let t = 0, pass = 0; t < o.seconds; t += STEP, pass++) {
+    const look = o.scan ? (['full', 'known', 'centre'] as const)[pass % 3]! : 'all';
     const now = t * 1000;
     for (const [i, b] of bodies.entries()) {
       if (t >= b.until) {
@@ -90,7 +96,8 @@ export function play(o: ArenaOptions): Tally {
         const [dx, dz] = [p.x - b.x, p.z - b.z];
         const range = Math.hypot(dx, dz);
         const bearing = Math.atan2(-dx, -dz);
-        if (range < 0.7 || Math.abs(turnBetween(bearing, b.phone)) > HALF_FOV) return [];
+        if (range < 0.7 || Math.abs(turnBetween(bearing, b.phone)) > (look === 'centre' ? CENTRE_FOV : HALF_FOV)) return [];
+        if ((look === 'full' && range > FULL_RANGE) || (look === 'known' && !eyes[me]!.tracks.has(who))) return [];
         const hidden = bodies.some((q, k) => k !== me && k !== who && Math.hypot(q.x - b.x, q.z - b.z) < range && Math.abs(turnBetween(Math.atan2(-(q.x - b.x), -(q.z - b.z)), bearing)) < 0.22 / range + 0.02);
         if (hidden || random() > o.detect) return [];
         return [{ who, range, bearing }];
@@ -100,13 +107,17 @@ export function play(o: ArenaOptions): Tally {
     const senses = views.map(({ reported, seen }, i): Sense | null => {
       const b = bodies[i]!;
       if (t >= b.stepUntil) { b.stepErr = random() < 0.2; b.stepUntil = t + 0.7; }
+      const now = new Map(seen.map((s) => [s.who, { bearing: reported + turnBetween(s.bearing, b.phone) + normal() * 2 * RAD, range: s.range * Math.exp(normal() * 0.12) * bodies[s.who]!.height }]));
+      const eye = eyes[i]!;
+      eye.told = eye.told.filter((v) => o.scan && b.mode !== 'down' && (t - v.t) * 1000 < CONFIG.recognition.viewSpanMs);
+      eye.told.push({ t, halfFov: { all: HALF_FOV, full: HALF_FOV, known: 0, centre: CENTRE_FOV }[look], sees: now });
       return {
         yaw: b.mode === 'down' ? null : reported,
-        halfFov: HALF_FOV,
+        halfFov: Math.max(...eye.told.map((v) => v.halfFov)),
         zero: 1,
         north: b.north,
         walking: o.use.walking ? (b.walk !== b.stepErr ? 0.85 : 0.15) : null,
-        sees: o.use.mutual ? seen.map((s) => ({ bearing: reported + turnBetween(s.bearing, b.phone) + normal() * 2 * RAD, range: s.range * Math.exp(normal() * 0.12) * bodies[s.who]!.height })) : [],
+        sees: o.use.mutual ? [...new Map(eye.told.flatMap((v) => [...v.sees])).values()] : [],
       };
     });
 

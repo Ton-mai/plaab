@@ -13,7 +13,7 @@ const text = (error: unknown) => (error instanceof Error ? error.message : Strin
 self.addEventListener('message', async ({ data }: MessageEvent<ToWorker>) => {
   if (data.type === 'init') {
     try {
-      engine = await PoseEngine.create(data.options);
+      engine = await PoseEngine.create(data.options, (delegate) => send({ type: 'loaded', delegate }));
       send({ type: 'ready', delegate: engine.delegate });
     } catch (error) {
       send({ type: 'init-failed', message: text(error) });
@@ -23,12 +23,10 @@ self.addEventListener('message', async ({ data }: MessageEvent<ToWorker>) => {
 
   try {
     if (!engine) throw new Error('ตัวตรวจจับยังไม่พร้อม');
-    const { poses, turns, inferMs } = engine.detect(data.bitmap, data.timestamp);
-    send({ type: 'result', poses, turns, inferMs, delegate: engine.delegate }, [poses.buffer, turns.buffer]);
+    const { poses, turns, inferMs } = engine.detect(data.bitmap);
+    send({ type: 'result', poses, turns, inferMs }, [poses.buffer, turns.buffer]);
   } catch (error) {
-    // หลักส่งทีละเฟรมและรอคำตอบ จึงสลับไป CPU ตรงนี้ได้โดยไม่มีเฟรมอื่นแทรก
-    const switched = await engine?.fallBackToCpu().catch(() => false);
-    send({ type: 'frame-failed', message: `${text(error)}${switched ? ' (สลับไป CPU แล้ว)' : ''}` });
+    send({ type: 'frame-failed', message: text(error) });
   } finally {
     data.bitmap.close();
   }

@@ -9,9 +9,10 @@ export interface Eye extends Frame {
   /** null ถ้าก้มเครื่องอยู่ */
   yaw: number | null;
   focalPx: number;
-  /** กลางภาพและความกว้างส่วนที่ตรวจ เป็นพิกเซลวิดีโอ */
+  /** กลางภาพ และขอบซ้ายขวาของส่วนที่ตรวจ เป็นพิกเซลวิดีโอ */
   centreX: number;
-  width: number;
+  left: number;
+  right: number;
 }
 
 /** รวมภาพจากกล้องเรากับเซนเซอร์ที่เพื่อนส่งมา แล้วบอกว่าใครเป็นใคร */
@@ -19,8 +20,8 @@ export class Spotter {
   private readonly recognizer: Recognizer;
   private readonly heard = new Map<number, { at: number; sense: Sense }[]>();
   private readonly gaits = new Map<number, GaitMeter>();
-  /** สิ่งที่กล้องเราเห็น ส่งให้เพื่อนใช้ระบุตัวเรา */
-  private view: Pick<Sense, 'sees' | 'halfFov'> & { at: number } = { sees: [], halfFov: 0, at: -Infinity };
+  /** สิ่งที่กล้องเราเห็นในแต่ละรอบ ส่งให้เพื่อนใช้ระบุตัวเรา ทิศเทียบกับโลก หันกล้องแล้วยังใช้ได้ */
+  private views: { at: number; halfFov: number; sees: { trackId: number; bearing: number; range: number }[] }[] = [];
 
   constructor(
     private readonly ids: readonly number[],
@@ -39,7 +40,8 @@ export class Spotter {
   /** @param capturedAt เวลาที่ถ่ายเฟรม ผลตรวจจับมาถึงช้ากว่านี้เสมอ */
   see(tracks: readonly Track[], eye: Eye, capturedAt: number): void {
     const fresh = tracks.filter((t) => t.seenAt === capturedAt);
-    const halfFov = Math.atan(eye.width / 2 / eye.focalPx);
+    // รอบที่ส่องข้างเดียวไม่ครอบกลางภาพ บอกไม่ได้ว่าใครไม่อยู่
+    const halfFov = Math.atan(Math.max(0, Math.min(eye.centreX - eye.left, eye.right - eye.centreX)) / eye.focalPx);
     const { yaw } = eye;
     const sightings = fresh.map((t): Sighting => {
       const gait = this.gaits.get(t.id) ?? new GaitMeter();
@@ -55,21 +57,27 @@ export class Spotter {
         origins: t.origins,
       };
     });
-    this.view = { sees: yaw === null ? [] : sightings.map(({ bearing, range }) => ({ bearing, range })), halfFov, at: capturedAt };
-    if (yaw === null) return;
+    if (yaw === null) {
+      this.views = [];
+      return;
+    }
+    this.views = this.views.filter((v) => capturedAt - v.at < CONFIG.recognition.viewSpanMs);
+    this.views.push({ at: capturedAt, halfFov, sees: sightings.map(({ trackId, bearing, range }) => ({ trackId, bearing, range })) });
     this.recognizer.observe(sightings, this.ids.map((id) => this.recall(id, capturedAt)), capturedAt, eye);
   }
 
   /** ข้อความเซนเซอร์ของเครื่องเรา ปัดเศษให้สั้น */
   report(yaw: number | null, frame: Frame, walking: number | null, now: number): Sense {
-    const { sees, halfFov, at } = this.view;
+    const views = this.views.filter((v) => now - v.at < CONFIG.recognition.staleMs);
+    // คนเดียวกันใช้รอบล่าสุดที่เห็น
+    const sees = new Map(views.flatMap((v) => v.sees.map((s) => [s.trackId, s] as const)));
     return {
       yaw: yaw === null ? null : short(yaw),
       north: frame.north === null ? null : short(frame.north),
       zero: frame.zero,
       walking: walking === null ? null : short(walking),
-      halfFov: short(halfFov),
-      sees: now - at < CONFIG.recognition.staleMs ? sees.map(({ bearing, range }) => ({ bearing: short(bearing), range: short(range) })) : [],
+      halfFov: short(Math.max(0, ...views.map((v) => v.halfFov))),
+      sees: [...sees.values()].slice(-CONFIG.detector.numPoses).map(({ bearing, range }) => ({ bearing: short(bearing), range: short(range) })),
     };
   }
 

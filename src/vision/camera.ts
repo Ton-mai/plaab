@@ -23,20 +23,33 @@ const videoTrack = (stream: MediaStream) => stream.getVideoTracks()[0];
 const close = (stream: MediaStream) => stream.getTracks().forEach((track) => track.stop());
 const capabilities = (track: MediaStreamTrack | undefined): LensCapabilities => track?.getCapabilities?.() ?? {};
 
+const { sizes, firstStep } = CONFIG.camera;
+const isAndroid = () => /Android/.test(navigator.userAgent);
+/** ขั้นความละเอียดที่ใช้อยู่ จำไว้จนปิดเกม เครื่องที่เคยกระตุกจะได้ไม่ต้องกระตุกซ้ำ */
+let step: number | undefined;
+
+function sizeStep(): number {
+  const memory = (navigator as { deviceMemory?: number }).deviceMemory;
+  step ??= isAndroid() ? ((memory ?? 0) >= CONFIG.camera.strongMemoryGb ? firstStep.strong : firstStep.weak) : firstStep.iphone;
+  return step;
+}
+
+const sizeWanted = (): MediaTrackConstraints => {
+  const [width, height] = sizes[sizeStep()]!;
+  return { width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: CONFIG.camera.frameRate } };
+};
+
 /** เลนส์ที่เลือกแล้ว undefined คือยังไม่เคยเลือก null คือใช้ที่ระบบให้มา */
 let lens: string | null | undefined;
 
 async function request(deviceId?: string | null): Promise<MediaStream> {
-  const { width, height, frameRate } = CONFIG.camera;
   try {
     // ไม่ขอไมโครโฟน
     return await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: {
         ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } }),
-        width: { ideal: width },
-        height: { ideal: height },
-        frameRate: { ideal: frameRate },
+        ...sizeWanted(),
       },
     });
   } catch (error) {
@@ -71,7 +84,7 @@ async function chooseLens(stream: MediaStream): Promise<MediaStream> {
   lens = null;
   const canFocus = (s: MediaStream) => capabilities(videoTrack(s)).focusMode?.includes('continuous') ?? false;
   const supported = navigator.mediaDevices.getSupportedConstraints() as { focusMode?: boolean };
-  if (!/Android/.test(navigator.userAgent) || !supported.focusMode || canFocus(stream)) return stream;
+  if (!isAndroid() || !supported.focusMode || canFocus(stream)) return stream;
   const current = videoTrack(stream)?.getSettings().deviceId;
   const others = (await navigator.mediaDevices.enumerateDevices().catch(() => []))
     .filter((d) => d.kind === 'videoinput' && d.deviceId && d.deviceId !== current && /back|rear|environment/i.test(d.label))
@@ -115,7 +128,9 @@ export class Camera {
   private lastTime = 0;
   private stuckMs = 0;
   private revivals: number[] = [];
-  private lowered = false;
+  private lowering = false;
+  private frames = 0;
+  private slowMs = 0;
   /** กล้องดับและเปิดใหม่เองไม่สำเร็จ เช่น แอปอื่นแย่งกล้อง */
   onLost: (() => void) | null = null;
 
@@ -148,9 +163,9 @@ export class Camera {
       if (this.stream === stream) this.revive();
     });
     this.video.srcObject = stream;
-    if (this.lowered) await this.applyLower();
     await this.video.play();
     this.stuckMs = 0;
+    this.slowMs = 0;
     this.watchdog ??= setInterval(() => this.check(), CONFIG.camera.checkMs);
   }
 
@@ -162,18 +177,33 @@ export class Camera {
     await tune(videoTrack(this.stream!));
   }
 
-  /** เครื่องวาดภาพไม่ทัน ลดความละเอียดลง */
-  lower(): void {
-    if (this.lowered) return;
-    this.lowered = true;
-    void this.applyLower();
+  /** เครื่องทำงานไม่ทัน ลดความละเอียดลงหนึ่งขั้นจากที่กล้องให้มาจริง แต่ไม่ต่ำกว่าขั้น last */
+  lower(last = sizes.length - 1): void {
+    const { videoWidth, videoHeight } = this.video;
+    const short = Math.min(videoWidth, videoHeight);
+    const next = sizes.findIndex(([, height], i) => i > sizeStep() && height < short);
+    if (this.lowering || !this.stream || short === 0 || next < 0 || next > last) return;
+    step = next;
+    this.lowering = true;
+    void this.resize(videoTrack(this.stream)).finally(() => (this.lowering = false));
   }
 
-  private async applyLower(): Promise<void> {
-    const { lowWidth, lowHeight, frameRate } = CONFIG.camera;
-    const track = this.stream && videoTrack(this.stream);
-    await track?.applyConstraints({ width: { ideal: lowWidth }, height: { ideal: lowHeight }, frameRate: { ideal: frameRate } }).catch((error: unknown) => console.warn('ลดความละเอียดไม่ได้', error));
-    await tune(track ?? undefined);
+  private async resize(track: MediaStreamTrack | undefined): Promise<void> {
+    await track?.applyConstraints(sizeWanted()).catch((error: unknown) => console.warn('ลดความละเอียดไม่ได้', error));
+    await tune(track);
+  }
+
+  /** กล้องส่งภาพมาช้า ส่วนใหญ่เพราะความละเอียดสูงเกินที่เครื่องไหว */
+  private checkRate(): void {
+    const { checkMs, slowMs, minFrameRate } = CONFIG.camera;
+    const frames = this.video.getVideoPlaybackQuality?.().totalVideoFrames;
+    if (frames === undefined) return;
+    const rate = ((frames - this.frames) * 1000) / checkMs;
+    this.frames = frames;
+    this.slowMs = rate >= 0 && rate < minFrameRate ? this.slowMs + checkMs : 0;
+    if (this.slowMs < slowMs) return;
+    this.slowMs = 0;
+    this.lower(sizes.findIndex(([, height]) => height === 1080));
   }
 
   /** ภาพค้างทั้งที่กล้องยังบอกว่าเปิดอยู่ เกิดหลังมีสายเข้าหรือสลับแอป */
@@ -183,6 +213,7 @@ export class Camera {
     this.stuckMs = currentTime === this.lastTime ? this.stuckMs + CONFIG.camera.checkMs : 0;
     this.lastTime = currentTime;
     if (this.stuckMs >= CONFIG.camera.stuckMs) this.revive();
+    else this.checkRate();
   }
 
   private revive(): void {

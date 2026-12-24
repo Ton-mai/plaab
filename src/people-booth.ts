@@ -3,6 +3,7 @@ import { CONFIG } from './config';
 import { HealthBook } from './core/health';
 import { describeShot, PeopleWatcher } from './people-watcher';
 import type { Overlay } from './ui/overlay';
+import type { BodySense } from './vision/body-sense';
 import type { Detector } from './vision/detector';
 
 /** โหมดซ้อมกับเพื่อน เครื่องเดียว ทุกคนในภาพเป็นเป้า */
@@ -11,7 +12,13 @@ export class PeopleBooth implements Booth {
   private readonly reviveAt = new Map<number, number>();
   private readonly watcher: PeopleWatcher;
 
-  constructor(video: HTMLVideoElement, view: Overlay, detector: Detector) {
+  constructor(
+    video: HTMLVideoElement,
+    view: Overlay,
+    detector: Detector,
+    private readonly body: BodySense,
+  ) {
+    body.start();
     this.watcher = new PeopleWatcher(video, view, detector, {
       personOf: ({ id }, now) => {
         const reviveAt = this.reviveAt.get(id);
@@ -23,6 +30,7 @@ export class PeopleBooth implements Booth {
         };
       },
       onForget: (ids) => ids.forEach((id) => this.revive(id)),
+      gazeAt: (time) => body.heading.gaze(time),
     });
   }
 
@@ -30,7 +38,9 @@ export class PeopleBooth implements Booth {
     this.watcher.start(now);
   }
 
-  stop(): void {}
+  stop(): void {
+    this.body.stop();
+  }
 
   update(now: number, delta: number, zoom: number, aiming: boolean): void {
     this.watcher.update(now, delta, zoom, aiming);
@@ -68,6 +78,10 @@ export class PeopleBooth implements Booth {
 
   notice(now: number): string {
     return this.watcher.notice(now);
+  }
+
+  status(now: number): string {
+    return this.watcher.status(now);
   }
 
   debugLines(now: number): string[] {

@@ -1,9 +1,10 @@
 import { CONFIG } from './config';
-import { coverTransform, videoRectToView, videoToView, zoomTransform, type CoverTransform } from './core/geometry';
+import { coverTransform, videoCapsuleToView, videoRectToView, videoToView, zoomTransform, type CoverTransform } from './core/geometry';
 import { DetectionPacer } from './core/pacer';
 import type { Gaze, Rect } from './core/geometry';
 import { focalLength } from './core/orientation';
 import { decodePoses } from './core/pose';
+import { Scanner } from './core/scanner';
 import { evaluateShot, type ShotResult, type ShotTarget } from './core/shooting';
 import { carried, Tracker, type Camera, type Track } from './core/tracker';
 import type { Overlay, OverlayTarget } from './ui/overlay';
@@ -34,12 +35,15 @@ export interface WatcherOptions {
 /** ตรวจจับและติดตามคนในภาพกล้อง ตัดสินว่าเป้าทับใคร ไม่รู้กติกาเลือด */
 export class PeopleWatcher {
   private readonly tracker = new Tracker();
+  private readonly scanner = new Scanner();
   private readonly pacer: DetectionPacer;
   private detecting = false;
   private lastDetection = 0;
   private detectionGap = 0;
   private roundTrip = 0;
   private failures = 0;
+  /** เวลาที่ถ่ายภาพของผลล่าสุด */
+  private latestAt = -Infinity;
   private lastPeopleAt = 0;
   private zoom = 1;
 
@@ -75,8 +79,9 @@ export class PeopleWatcher {
     }
     this.lastDetection = now;
     try {
-      const { poses, turns, inferMs, region } = await this.detector.detect(video, now, aiming ? CONFIG.aim.zoom : 1);
+      const { poses, turns, inferMs, region } = await this.detector.detect(video, this.nextRegion(now, aiming));
       this.failures = 0;
+      this.latestAt = now;
       this.pacer.onInference(inferMs);
       const total = performance.now() - now;
       this.roundTrip = this.roundTrip ? this.roundTrip * 0.8 + total * 0.2 : total;
@@ -91,6 +96,19 @@ export class PeopleWatcher {
     }
   }
 
+  /** ส่วนของภาพที่จะตรวจรอบนี้ */
+  private nextRegion(now: number, aiming: boolean): Rect {
+    const camera = this.camera(now);
+    const shot = this.judge(now);
+    return this.scanner.next({
+      frame: { width: this.video.videoWidth, height: this.video.videoHeight },
+      zoom: aiming ? CONFIG.aim.zoom : 1,
+      people: this.tracker.tracks.map((track) => ({ box: carried(track, camera).box, ageMs: now - track.seenAt })),
+      onTarget: shot.hit || shot.zone !== undefined || shot.reason === 'already-out',
+      slow: this.detectionGap > CONFIG.scan.slowGapMs,
+    });
+  }
+
   // ---- ยิง ----
 
   aimedAt(now: number): 'head' | 'body' | null {
@@ -100,7 +118,7 @@ export class PeopleWatcher {
 
   /** คนที่เห็นอยู่ตอนนี้ */
   seen(now: number): { trackId: number }[] {
-    return this.tracker.tracks.filter((t) => now - t.seenAt <= this.maxAge()).map((t) => ({ trackId: t.id }));
+    return this.tracker.tracks.filter((t) => now - t.seenAt <= this.maxAge(now)).map((t) => ({ trackId: t.id }));
   }
 
   judge(now: number): ShotResult {
@@ -108,13 +126,16 @@ export class PeopleWatcher {
       aim: this.view.centre,
       targets: this.targets(now),
       detectorReady: this.failures < FAILURES_BEFORE_NOTICE,
-      maxAgeMs: this.maxAge(),
+      maxAgeMs: this.maxAge(now),
     });
   }
 
   /** เครื่องช้าได้ผลห่างกันกว่าปกติ จึงต้องยอมรับผลที่เก่าขึ้นตาม */
-  private maxAge(): number {
-    return Math.max(CONFIG.hit.maxAgeMs, 2 * this.pacer.intervalMs + this.pacer.inferMs);
+  private maxAge(now: number): number {
+    const { maxAgeMs, maxAgeSlowMs, latestAgeMs } = CONFIG.hit;
+    // นับเวลาส่งภาพและรอด้วย ไม่อย่างนั้นเครื่องที่ส่งภาพช้าจะเห็นคนแต่ใช้ผลไม่ได้เลย
+    const gap = Math.max(this.pacer.intervalMs, this.detectionGap);
+    return Math.max(maxAgeMs, Math.min(maxAgeSlowMs, this.roundTrip + 2 * gap), Math.min(latestAgeMs, now - this.latestAt));
   }
 
   /** ภาพช้ากว่าเซนเซอร์เล็กน้อย จึงใช้ทิศย้อนหลังให้ตรงกับภาพ */
@@ -141,6 +162,7 @@ export class PeopleWatcher {
       unsure: person.unsure ?? false,
       head: box.head && videoRectToView(box.head, t),
       body: box.body && videoRectToView(box.body, t),
+      limbs: box.limbs.map((limb) => videoCapsuleToView(limb, t)),
       size: box.size * t.scale,
       ageMs: now - seenAt,
       out: person.out,
@@ -151,7 +173,7 @@ export class PeopleWatcher {
 
   draw(now: number, overlay: Overlay, debug: boolean): void {
     const aimed = this.judge(now);
-    const visible = this.targets(now).filter((t) => t.ageMs <= this.maxAge());
+    const visible = this.targets(now).filter((t) => t.ageMs <= this.maxAge(now));
     if (visible.length > 0) this.lastPeopleAt = now;
     // วาดคนไกลก่อน คนใกล้จะได้อยู่บน
     for (const t of visible.sort((a, b) => a.size - b.size)) {
@@ -176,19 +198,28 @@ export class PeopleWatcher {
     if (!t) return;
     const camera = this.camera(now);
     for (const track of this.tracker.tracks) {
-      if (now - track.seenAt > this.maxAge()) continue;
+      if (now - track.seenAt > this.maxAge(now)) continue;
       overlay.skeleton(carried(track, camera).pose.map((p) => ({ ...videoToView(p, t), visibility: p.visibility })));
     }
   }
 
   notice(now: number): string {
     if (this.failures >= FAILURES_BEFORE_NOTICE) return 'ตรวจจับคนไม่ได้ ออกแล้วเริ่มใหม่';
-    return now - this.lastPeopleAt > LONELY_MS ? 'ยังไม่เห็นคน ต้องเห็นไหล่และลำตัว' : '';
+    if (now - this.lastPeopleAt <= LONELY_MS) return '';
+    // ยังไม่ได้คำตอบเลย ไม่ใช่ไม่มีคน
+    return this.detecting && now - this.lastDetection > LONELY_MS ? 'กำลังเตรียมตัวตรวจจับ รอสักครู่' : 'ยังไม่เห็นคน ให้เห็นหัวและไหล่';
+  }
+
+  /** สรุปสั้น ๆ ในหน้าพัก ผู้เล่นแคปจอมาถามได้ */
+  status(now: number): string {
+    const { video, detector } = this;
+    const rate = this.detectionGap ? (1000 / this.detectionGap).toFixed(1) : '0';
+    return `กล้อง ${video.videoWidth}x${video.videoHeight} ตรวจจับ ${detector.info.delegate} ${rate} ครั้ง/วินาที ช้า ${Math.round(this.roundTrip)} ms เห็น ${this.seen(now).length} คน`;
   }
 
   debugLines(now: number): string[] {
     const { info } = this.detector;
-    const seen = this.tracker.tracks.filter((t) => now - t.seenAt <= this.maxAge());
+    const seen = this.tracker.tracks.filter((t) => now - t.seenAt <= this.maxAge(now));
     const newest = Math.max(...seen.map((t) => t.seenAt));
     return [
       `ตรวจจับ ${this.detectionGap ? (1000 / this.detectionGap).toFixed(1) : '-'} ครั้ง/วิ เว้น ${this.pacer.intervalMs.toFixed(0)} ms`,

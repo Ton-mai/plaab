@@ -927,3 +927,6 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
     transition-duration: 0.01ms !important;
   }
 }
+
+/* สรุปกล้องและตัวตรวจจับในหน้าพัก ให้แคปจอมาถามได้ */
+.device-status { margin: 10px 0 0; font-size: 0.86rem; line-height: 1.4; color: var(--sub); }

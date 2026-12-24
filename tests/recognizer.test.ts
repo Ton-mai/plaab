@@ -225,7 +225,7 @@ describe('จากภาพถึงชื่อคน', () => {
   it('คนทางขวาของภาพที่หันหาเรา ตรงกับเพื่อนที่เครื่องหันมาทางเรา', () => {
     const spotter = new Spotter([7, 8]);
     const tracker = new Tracker();
-    const eye = { yaw: 20 * RAD, north: 0, zero: 1, focalPx: 985, centreX: 640, width: 1280 };
+    const eye = { yaw: 20 * RAD, north: 0, zero: 1, focalPx: 985, centreX: 640, left: 0, right: 1280 };
     // 7 หันมาหาเราและเห็นเรา 8 หันไปทางเดียวกับเรา
     const range = rangeOf(standingPose(985), 100, eye.focalPx);
     for (let t = 0; t <= 1500; t += 100) {
@@ -247,14 +247,15 @@ describe('จากภาพถึงชื่อคน', () => {
     for (let t = 0; t <= 1500; t += 100) {
       spotter.hear(7, sense(180), t);
       tracker.update([standingPose()], t, [0]);
-      spotter.see(tracker.tracks, { yaw: null, north: 0, zero: 1, focalPx: 985, centreX: 640, width: 1280 }, t);
+      spotter.see(tracker.tracks, { yaw: null, north: 0, zero: 1, focalPx: 985, centreX: 640, left: 0, right: 1280 }, t);
     }
     expect(spotter.verdict(tracker.tracks[0]!.id, 1500).id).toBeNull();
     expect(spotter.report(null, { zero: 1, north: 0 }, null, 1500).sees).toEqual([]);
   });
 });
 
-describe('ความแม่นในสนามจำลอง', () => {
+// จำลองหลายเกมต่อข้อ เครื่องช้าใช้เวลาเกินห้าวินาที
+describe('ความแม่นในสนามจำลอง', { timeout: 60_000 }, () => {
   it('สองคน: รู้ว่าเป็นคู่แข่งเกือบทุกนัด และคนเดินผ่านแทบไม่โดน', () => {
     expect(playMany({ players: 2 }, 10).right).toBeGreaterThan(0.9);
     const r = playMany({ players: 2, strangers: 1 }, 10);
@@ -272,6 +273,12 @@ describe('ความแม่นในสนามจำลอง', () => {
     const r = playMany({ players: 4 }, 10);
     expect(r.right).toBeGreaterThan(0.68);
     expect(r.wrong).toBeLessThan(0.03);
+  });
+  it('กล้องส่องทีละส่วนของภาพ: ไม่ทำให้ชี้ผิดคนมากขึ้น', () => {
+    expect(playMany({ players: 2, scan: true }, 6).wrong).toBe(0);
+    const r = playMany({ scan: true }, 10);
+    expect(r.right).toBeGreaterThan(0.75);
+    expect(r.wrong).toBeLessThan(0.015);
   });
   it('เซนเซอร์แย่: ยอมบอกว่าไม่ชัด มากกว่าชี้ผิด', () => {
     const r = playMany({ compassError: null, poseError: 40, poseFlip: 0.15, detect: 0.7 }, 10);

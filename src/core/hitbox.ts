@@ -1,10 +1,12 @@
 import { CONFIG } from '../config';
-import { distance, midpoint, type Point, type Rect } from './geometry';
+import { distance, midpoint, type Capsule, type Point, type Rect } from './geometry';
 import { LM, type Pose, type PosePoint } from './pose';
 
 export interface Hitbox {
   head: Rect | null;
   body: Rect | null;
+  /** คอ แขน ขา ยิงโดนนับเป็นตัว */
+  limbs: Capsule[];
   /** จุดกลางลำตัว ใช้จับคู่คนเดิมข้ามเฟรม */
   center: Point;
   /** ความยาวลำตัวโดยประมาณ ใช้เทียบใกล้ไกล */
@@ -44,8 +46,10 @@ export function buildHitbox(pose: Pose, cfg: HitboxConfig = CONFIG.hitbox): Hitb
   const size = Math.max(torso, shoulderWidth);
   if (size <= 0) return null;
 
+  const head = headRect(pose, seen, shoulderWidth, torso, cfg);
   return {
-    head: headRect(pose, seen, shoulderWidth, torso, cfg),
+    head,
+    limbs: limbsOf(seen, head, shoulder, size, cfg),
     body: bodyRect(seen, shoulder, hip !== null, torso, size, cfg),
     center: hip ? midpoint(shoulder, hip) : { x: shoulder.x, y: shoulder.y + torso / 2 },
     size,
@@ -55,6 +59,31 @@ export function buildHitbox(pose: Pose, cfg: HitboxConfig = CONFIG.hitbox): Hitb
 function pair(a: PosePoint | null, b: PosePoint | null): Point | null {
   if (a && b) return midpoint(a, b);
   return a ?? b;
+}
+
+function limbsOf(
+  seen: (i: number) => PosePoint | null,
+  head: Rect | null,
+  shoulder: Point,
+  size: number,
+  cfg: HitboxConfig,
+): Capsule[] {
+  const limbs: Capsule[] = [];
+  const add = (from: number, to: number, radius: number) => {
+    const [a, b] = [seen(from), seen(to)];
+    if (a && b) limbs.push({ a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y }, radius: radius * size });
+  };
+  // ไม่มีคอ ช่องระหว่างคางกับไหล่จะยิงไม่โดน ซึ่งเป็นตรงกลางตัวพอดีเวลาเพื่อนนั่งหรืออยู่ใกล้
+  if (head) limbs.push({ a: { x: head.x + head.width / 2, y: head.y + head.height / 2 }, b: shoulder, radius: head.height * cfg.neckRadius });
+  add(LM.leftShoulder, LM.leftElbow, cfg.upperArmRadius);
+  add(LM.rightShoulder, LM.rightElbow, cfg.upperArmRadius);
+  add(LM.leftElbow, LM.leftWrist, cfg.forearmRadius);
+  add(LM.rightElbow, LM.rightWrist, cfg.forearmRadius);
+  add(LM.leftHip, LM.leftKnee, cfg.thighRadius);
+  add(LM.rightHip, LM.rightKnee, cfg.thighRadius);
+  add(LM.leftKnee, LM.leftAnkle, cfg.shinRadius);
+  add(LM.rightKnee, LM.rightAnkle, cfg.shinRadius);
+  return limbs;
 }
 
 function headRect(

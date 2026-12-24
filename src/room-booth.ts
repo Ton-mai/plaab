@@ -142,7 +142,8 @@ export class RoomBooth implements Booth {
         zero: this.body.heading.zero,
         focalPx: focalLength({ width, height }, CONFIG.camera.longSideFov),
         centreX: width / 2,
-        width: region.width,
+        left: region.x,
+        right: region.x + region.width,
       },
       capturedAt,
     );
@@ -247,6 +248,10 @@ export class RoomBooth implements Booth {
     if (this.phase !== 'playing') return '';
     if (this.myHp <= 0) return 'คุณออกแล้ว รอดูจนจบเกม';
     return this.watcher.notice(now) || (this.spotter.oriented ? '' : 'หันกล้องหาเพื่อน เกมกำลังหาทิศ');
+  }
+
+  status(now: number): string {
+    return this.watcher.status(now);
   }
 
   debugLines(now: number): string[] {

@@ -28,5 +28,7 @@ export interface Booth {
   draw(now: number, overlay: Overlay, debug: boolean): void;
   /** ข้อความค้างด้านบน ว่างคือไม่มี */
   notice(now: number): string;
+  /** สรุปกล้องและตัวตรวจจับหนึ่งบรรทัด แสดงในหน้าพัก */
+  status?(now: number): string;
   debugLines(now: number): string[];
 }

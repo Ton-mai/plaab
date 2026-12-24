@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contains } from '../src/core/geometry';
+import { contains, distanceToCapsule } from '../src/core/geometry';
 import { buildHitbox } from '../src/core/hitbox';
 import { decodePoses, LM } from '../src/core/pose';
 import { standingPose } from './helpers';
@@ -53,6 +53,20 @@ describe('buildHitbox', () => {
     for (let i = LM.leftHip; i <= LM.rightToe; i++) pose[i]!.visibility = 0.1;
     const box = buildHitbox(pose)!;
     expect(box.body!.y + box.body!.height).toBeGreaterThanOrEqual(300 + 80 * 1.4);
+  });
+
+  it('ไม่มีช่องว่างตรงคอ ยิงตั้งแต่หัวถึงสะโพกโดนตลอดแนว', () => {
+    // นั่งใกล้กล้อง เห็นครึ่งตัว สัดส่วนตามภาพจากเครื่องจริง: ไหล่ต่ำกว่าหูมาก
+    const pose = standingPose(500, 340);
+    for (let i = LM.leftHip; i <= LM.rightToe; i++) pose[i]!.visibility = 0;
+    for (let i = 0; i <= LM.rightEar; i++) pose[i]!.y -= 30;
+    const box = buildHitbox(pose)!;
+    expect(box.body!.y).toBeGreaterThan(box.head!.y + box.head!.height);
+    for (let y = box.head!.y + 1; y < 440; y += 2) {
+      const p = { x: 500, y };
+      const hit = contains(box.head!, p) || contains(box.body!, p) || box.limbs.some((limb) => distanceToCapsule(limb, p) === 0);
+      expect(hit, `y ${y}`).toBe(true);
+    }
   });
 
   it('ไม่เห็นหน้าหรือหู ไม่มีกรอบหัว', () => {
