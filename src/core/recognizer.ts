@@ -69,6 +69,8 @@ export class Recognizer {
   private stranger: number;
   private learnedAt = 0;
   private outsiders = { seen: 0, all: 0, at: 0 };
+  /** เห็นผู้เล่นแต่ละคนครั้งล่าสุดทางไหน ใกล้แค่ไหน */
+  private readonly places = new Map<number, { bearing: number; range: number; at: number }>();
 
   constructor(
     private readonly ids: readonly number[],
@@ -126,6 +128,7 @@ export class Recognizer {
     });
     for (const [trackId, m] of updated) this.memory.set(trackId, m);
     this.decide(sightings.map((s) => s.trackId), now);
+    this.rememberPlaces(sightings, now);
     this.countOutsiders(sightings, now);
     this.learnShifts(sightings, beliefs, ratios, now);
   }
@@ -173,8 +176,26 @@ export class Recognizer {
       add(m.scores.map((x) => x * Math.exp(-(now - m.seenAt) / rememberMs)), weight);
       unknown -= weight;
     }
-    if (unknown > 1e-6) add(this.ids.map(() => 0), unknown);
+    if (unknown > 1e-6) add(this.ids.map((id) => this.placed(s, id, now)), unknown);
     return shares.map((share) => Math.log((share * stranger) / outsider));
+  }
+
+  /** คนที่เพิ่งโผล่มาอยู่ตรงที่เพิ่งเห็นเพื่อนไหม ยิ่งนานยิ่งเดินไปได้ไกล จึงบอกอะไรได้น้อยลง */
+  private placed(s: Sighting, id: number, now: number): number {
+    const place = this.places.get(id);
+    if (!place) return 0;
+    const { placeError, placeSpeed, placeMistake } = this.cfg;
+    const wander = (placeSpeed / Math.max(1, place.range)) * ((now - place.at) / 1000);
+    const sigma = Math.hypot(placeError * RAD, wander);
+    if (sigma > Math.PI / 2) return 0;
+    return Math.log(placeMistake + (1 - placeMistake) * bell(turnBetween(s.bearing, place.bearing), sigma) * 2 * Math.PI);
+  }
+
+  private rememberPlaces(sightings: readonly Sighting[], now: number): void {
+    for (const { trackId, bearing, range } of sightings) {
+      const { id } = this.verdicts.get(trackId)!;
+      if (id !== null) this.places.set(id, { bearing, range, at: now });
+    }
   }
 
   /** หมุนตัวไปกี่องศา เทียบกับที่ไจโรของแต่ละคนหมุนไปในช่วงเดียวกัน */
@@ -259,9 +280,10 @@ export class Recognizer {
 
   /** ชั่งทุกแบบที่เป็นไปได้พร้อมกัน เพราะคนหนึ่งอยู่ได้ที่เดียว */
   private decide(trackIds: readonly number[], now: number): void {
-    const { sure, minWatchMs } = this.cfg;
+    const { sure, sureAlone, minWatchMs } = this.cfg;
     const { stranger } = this;
     const n = this.ids.length;
+    const enough = n === 1 ? sureAlone : sure;
     const odds = trackIds.map(() => new Array<number>(n).fill(0));
     let total = 0;
     const taken = new Array<number>(trackIds.length).fill(-1);
@@ -285,7 +307,7 @@ export class Recognizer {
     trackIds.forEach((trackId, t) => {
       const mine = odds[t]!.map((o) => o / total);
       const best = mine.indexOf(Math.max(...mine));
-      const known = mine[best]! >= sure && (this.shiftOf(this.ids[best]!)?.sure ?? 0) >= this.cfg.shiftSure && now - this.memory.get(trackId)!.since >= minWatchMs;
+      const known = mine[best]! >= enough && (this.shiftOf(this.ids[best]!)?.sure ?? 0) >= this.cfg.shiftSure && now - this.memory.get(trackId)!.since >= minWatchMs;
       this.verdicts.set(trackId, { id: known ? this.ids[best]! : null, odds: mine });
     });
   }

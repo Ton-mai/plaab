@@ -3,6 +3,7 @@ import { coverTransform, videoCapsuleToView, videoRectToView, videoToView, zoomT
 import { DetectionPacer } from './core/pacer';
 import type { Gaze, Rect } from './core/geometry';
 import { focalLength } from './core/orientation';
+import type { GunSpec } from './core/guns';
 import { decodePoses } from './core/pose';
 import { Scanner } from './core/scanner';
 import { evaluateShot, type ShotResult, type ShotTarget } from './core/shooting';
@@ -24,6 +25,7 @@ export interface Person extends Pick<OverlayTarget, 'hp' | 'reviving'> {
 }
 
 export interface WatcherOptions {
+  gun: GunSpec;
   personOf(track: Track, now: number): Person;
   /** มีผลตรวจจับใหม่ จากภาพส่วน region ที่ถ่ายตอน capturedAt */
   onDetect?(tracks: readonly Track[], capturedAt: number, region: Rect): void;
@@ -102,7 +104,7 @@ export class PeopleWatcher {
     const shot = this.judge(now);
     return this.scanner.next({
       frame: { width: this.video.videoWidth, height: this.video.videoHeight },
-      zoom: aiming ? CONFIG.aim.zoom : 1,
+      zoom: aiming ? this.options.gun.zoom : 1,
       people: this.tracker.tracks.map((track) => ({ box: carried(track, camera).box, ageMs: now - track.seenAt })),
       onTarget: shot.hit || shot.zone !== undefined || shot.reason === 'already-out',
       slow: this.detectionGap > CONFIG.scan.slowGapMs,
@@ -121,10 +123,13 @@ export class PeopleWatcher {
     return this.tracker.tracks.filter((t) => now - t.seenAt <= this.maxAge(now)).map((t) => ({ trackId: t.id }));
   }
 
+  /** ใส่เวลาย้อนหลังได้ จะเลื่อนคนที่เห็นไปอยู่ตรงที่เคยอยู่ในภาพตอนนั้น */
   judge(now: number): ShotResult {
     return evaluateShot({
       aim: this.view.centre,
+      gun: this.options.gun,
       targets: this.targets(now),
+      minReach: this.view.height * CONFIG.hit.assistMin,
       detectorReady: this.failures < FAILURES_BEFORE_NOTICE,
       maxAgeMs: this.maxAge(now),
     });
@@ -229,6 +234,32 @@ export class PeopleWatcher {
     ];
   }
 }
+
+/**
+ * นัดที่ตอนเหนี่ยวไกยังไม่เห็นใครตรงเป้า ภาพที่ถ่ายตอนนั้นอาจยังตรวจไม่เสร็จ
+ * ดูผลที่ตามมาอีกครู่เดียว แล้วเทียบกับทิศที่เล็งตอนยิง
+ */
+export class SecondLook {
+  private shots: { at: number; settle: (result: ShotResult) => void }[] = [];
+
+  constructor(private readonly watcher: PeopleWatcher) {}
+
+  add(at: number, settle: (result: ShotResult) => void): void {
+    this.shots.push({ at, settle });
+  }
+
+  update(now: number): void {
+    this.shots = this.shots.filter(({ at, settle }) => {
+      const result = this.watcher.judge(at);
+      if (isMiss(result) && now - at < CONFIG.hit.secondLookMs) return true;
+      settle(result);
+      return false;
+    });
+  }
+}
+
+/** ไม่มีใครอยู่ตรงเป้าเลย ต่างจากเห็นคนแต่นับไม่ได้ */
+export const isMiss = (r: ShotResult) => !r.hit && r.reason !== 'unsure' && r.reason !== 'already-out';
 
 /** คำอธิบายผลการยิงในแผงดีบัก */
 export function describeShot(r: ShotResult): string {

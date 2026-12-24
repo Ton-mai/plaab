@@ -1,4 +1,8 @@
-import { CONFIG } from '../config';
+export interface WeaponSpec {
+  magazine: number;
+  cooldownMs: number;
+  reloadMs: number;
+}
 
 export type TriggerResult = 'fired' | 'cooldown' | 'empty' | 'reloading';
 
@@ -9,7 +13,11 @@ export class Weapon {
   private reloadStart = 0;
   private reloadEnd: number | null = null;
 
-  constructor(private readonly cfg: { magazine: number; cooldownMs: number; reloadMs: number } = CONFIG.weapon) {
+  /** @param slackMs ยอมให้ยิงหรือรีโหลดเสร็จก่อนเวลาได้เท่านี้ แต่ยิงต่อเนื่องแล้วเฉลี่ยไม่เร็วกว่าคูลดาวน์ */
+  constructor(
+    private readonly cfg: WeaponSpec,
+    private readonly slackMs = 0,
+  ) {
     this.rounds = cfg.magazine;
   }
 
@@ -24,10 +32,10 @@ export class Weapon {
   trigger(now: number): TriggerResult {
     this.update(now);
     if (this.reloading) return 'reloading';
-    if (now < this.readyAt) return 'cooldown';
+    if (now < this.readyAt - this.slackMs) return 'cooldown';
     if (this.rounds === 0) return 'empty';
     this.rounds -= 1;
-    this.readyAt = now + this.cfg.cooldownMs;
+    this.readyAt = Math.max(now, this.readyAt) + this.cfg.cooldownMs;
     return 'fired';
   }
 
@@ -36,7 +44,7 @@ export class Weapon {
     this.update(now);
     if (this.reloading || this.rounds === this.cfg.magazine) return false;
     this.reloadStart = now;
-    this.reloadEnd = now + this.cfg.reloadMs;
+    this.reloadEnd = now + this.cfg.reloadMs - this.slackMs;
     return true;
   }
 

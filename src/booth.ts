@@ -1,8 +1,9 @@
+import type { Game } from './game';
 import type { Overlay } from './ui/overlay';
 
 /** ผลของการยิงหนึ่งนัด */
 export interface ShotOutcome {
-  /** ว่างคือยังไม่รู้ผล รอเจ้าของห้องตัดสิน แล้วส่งมาทาง Game.report */
+  /** ว่างคือยังไม่รู้ผล จะส่งมาทาง Game.report ทีหลัง */
   text: string;
   tone: 'plain' | 'good';
   /** ตัวเลขดาเมจ มีเฉพาะตอนโดน */
@@ -14,6 +15,8 @@ export interface ShotOutcome {
 
 /** เป้าของแต่ละโหมด: คนจริงหรือโดรน ส่วนปืน ปุ่ม และจังหวะเกมอยู่ใน Game */
 export interface Booth {
+  /** ผลที่รู้ทีหลังแจ้งผ่าน Game.report */
+  attach?(game: Game): void;
   /** เริ่มหรือเล่นต่อหลังพัก */
   start(now: number): void;
   stop(): void;

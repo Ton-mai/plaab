@@ -163,6 +163,10 @@ export class RoomFlow {
         this.host.touched();
         room.start();
       },
+      pick: (id) => {
+        saveSettings({ gun: id });
+        room.setGun(id);
+      },
       share: () => share(room.code),
       leave: () => {
         this.leave();
@@ -170,6 +174,8 @@ export class RoomFlow {
       },
     });
     this.host.show(this.lobby.el);
+    // บอกทุกครั้งที่กลับห้องรอ เผื่อเปลี่ยนปืนพอดีกับตอนที่เกมเริ่ม
+    room.setGun(settings.gun);
   }
 }
 

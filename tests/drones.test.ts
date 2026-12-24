@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../src/config';
 import { type Airspace, DroneField, type Vec3 } from '../src/core/drones';
+import { GUNS } from '../src/core/guns';
 import { cameraRotation, focalLength, forward, heading, project, Steadicam, toCamera } from '../src/core/orientation';
 
 const air = (heading = 0, turnRate = 0, anchored = true): Airspace => ({ heading, spread: 48, pitch: [-6, 20], anchored, turnRate });
@@ -24,6 +25,7 @@ const aimAt = (p: Vec3, right = 0, up = 0): Vec3 => {
   return unit({ x: p.x + (-p.z / flat) * right, y: p.y + up, z: p.z + (p.x / flat) * right });
 };
 
+const gun = GUNS.laser;
 describe('DroneField', () => {
   it('ทยอยเข้ามาจนครบ และอยู่ในช่วงระยะกับมุมที่กำหนด', () => {
     const field = new DroneField(CONFIG.drones, seeded());
@@ -60,11 +62,11 @@ describe('DroneField', () => {
     const field = flying(1);
     const drone = field.drones[0]!;
     const aim = aimAt(drone.position, 0.3);
-    expect(field.shoot(aim)).toMatchObject({ hit: true, zone: 'body', damage: CONFIG.damage.body, left: CONFIG.drones.hp - CONFIG.damage.body });
-    field.shoot(aim);
-    expect(field.shoot(aim)).toMatchObject({ hit: true, left: 0 });
+    expect(field.shoot(aim, gun)).toMatchObject({ hit: true, zone: 'body', damage: gun.body, left: CONFIG.drones.hp - gun.body });
+    field.shoot(aim, gun);
+    expect(field.shoot(aim, gun)).toMatchObject({ hit: true, left: 0 });
     expect(drone.state).toBe('falling');
-    expect(field.shoot(aim)).toEqual({ hit: false, offBy: null });
+    expect(field.shoot(aim, gun)).toEqual({ hit: false, offBy: null });
     expect(field.downed).toBe(1);
     const y = drone.position.y;
     field.update(500, air());
@@ -78,13 +80,13 @@ describe('DroneField', () => {
     const field = flying(2);
     field.drones[0]!.position = { x: 0, y: 0, z: -4 };
     field.drones[1]!.position = { x: 0, y: 0, z: -3 };
-    expect(field.shoot({ x: 0, y: 0, z: -1 })).toMatchObject({ hit: true, slot: 1 });
+    expect(field.shoot({ x: 0, y: 0, z: -1 }, gun)).toMatchObject({ hit: true, slot: 1 });
   });
 
   it('พลาด บอกว่าห่างกี่องศา', () => {
     const field = flying(1);
     field.drones[0]!.position = { x: 0, y: 0, z: -4 };
-    const shot = field.shoot({ x: Math.sin(0.3), y: 0, z: -Math.cos(0.3) });
+    const shot = field.shoot({ x: Math.sin(0.3), y: 0, z: -Math.cos(0.3) }, gun);
     expect(shot.hit).toBe(false);
     if (!shot.hit) expect(shot.offBy).toBeCloseTo((0.3 * 180) / Math.PI, 3);
   });

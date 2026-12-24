@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import { GUNS, type GunId } from './guns';
 import type { Zone } from './shooting';
 import { Weapon } from './weapon';
 
@@ -8,6 +9,8 @@ export type Phase = 'lobby' | 'loading' | 'countdown' | 'playing';
 export interface PlayerView {
   id: number;
   name: string;
+  /** ปืนที่เลือก เปลี่ยนได้เฉพาะในห้องรอ */
+  gun: GunId;
   /** เครื่องบอกทิศได้ ต้องมีทุกเครื่องจึงเริ่มเกมได้ */
   compass: boolean;
   hp: number;
@@ -35,6 +38,9 @@ export type MatchEvent =
 
 export type JoinRefusal = 'full' | 'playing';
 export type StartProblem = 'few' | 'compass' | null;
+
+/** ใช้ก่อนที่ผู้เล่นจะบอกว่าเลือกอะไร */
+const DEFAULT_GUN: GunId = 'rifle';
 
 interface Player extends PlayerView {
   /** กุญแจกลับเข้าห้องหลังหลุด รู้เฉพาะเจ้าตัวกับเจ้าของห้อง */
@@ -69,7 +75,7 @@ export class Match {
     if (this.players.length >= this.cfg.maxPlayers) return { refused: 'full' };
     const id = this.nextId++;
     this.players.push({
-      id, token, name: this.freeName(name, id), compass: false, hp: CONFIG.damage.maxHp, online: true, ready: false, weapon: this.newWeapon(), open: new Map(), offlineSince: now, left: false,
+      id, token, name: this.freeName(name, id), gun: DEFAULT_GUN, compass: false, hp: CONFIG.damage.maxHp, online: true, ready: false, weapon: this.newWeapon(DEFAULT_GUN), open: new Map(), offlineSince: now, left: false,
     });
     return { id };
   }
@@ -77,6 +83,11 @@ export class Match {
   setCompass(id: number, works: boolean): void {
     const p = this.find(id);
     if (p) p.compass = works;
+  }
+
+  setGun(id: number, gun: GunId): void {
+    const p = this.find(id);
+    if (p && this.phase === 'lobby') p.gun = gun;
   }
 
   setOffline(id: number, now: number): void {
@@ -106,7 +117,7 @@ export class Match {
     this.players = this.players.filter((p) => p.online);
     for (const p of this.players) {
       p.hp = CONFIG.damage.maxHp;
-      p.weapon = this.newWeapon();
+      p.weapon = this.newWeapon(p.gun);
       p.ready = false;
       p.open.clear();
     }
@@ -140,7 +151,7 @@ export class Match {
     if (target === null) {
       for (const [n, at] of shooter.open) if (now - at > this.cfg.claimMs) shooter.open.delete(n);
       shooter.open.set(shot, now);
-    } else this.hurt(id, target, zone);
+    } else this.hurt(shooter, target, zone);
   }
 
   /** นัดที่ยิงไปแล้วเพิ่งรู้ว่าโดนใคร ใช้ได้ครั้งเดียวต่อนัด */
@@ -150,15 +161,15 @@ export class Match {
     const firedAt = shooter?.open.get(shot);
     if (!shooter || firedAt === undefined) return;
     shooter.open.delete(shot);
-    if (this.phase === 'playing' && now - firedAt <= this.cfg.claimMs) this.hurt(id, target, zone);
+    if (this.phase === 'playing' && now - firedAt <= this.cfg.claimMs) this.hurt(shooter, target, zone);
   }
 
-  private hurt(by: number, target: number, zone: Zone): void {
-    const victim = target === by ? undefined : this.find(target);
+  private hurt(shooter: Player, target: number, zone: Zone): void {
+    const victim = target === shooter.id ? undefined : this.find(target);
     if (!victim || victim.hp <= 0) return;
-    const damage = CONFIG.damage[zone];
+    const damage = GUNS[shooter.gun][zone];
     victim.hp = Math.max(0, victim.hp - damage);
-    this.events.push({ type: 'shot', by, target: victim.id, zone, damage, hp: victim.hp });
+    this.events.push({ type: 'shot', by: shooter.id, target: victim.id, zone, damage, hp: victim.hp });
     this.settle();
   }
 
@@ -201,7 +212,7 @@ export class Match {
       startsInMs: this.phase === 'countdown' ? Math.max(0, this.startsAt - now) : 0,
       round: this.round,
       winner: this.winner,
-      players: this.players.map(({ id, name, compass, hp, online, ready }) => ({ id, name, compass, hp, online, ready })),
+      players: this.players.map(({ id, name, gun, compass, hp, online, ready }) => ({ id, name, gun, compass, hp, online, ready })),
     };
   }
 
@@ -220,10 +231,8 @@ export class Match {
     return this.players.find((p) => p.id === id && !p.left);
   }
 
-  private newWeapon(): Weapon {
-    const { magazine, cooldownMs, reloadMs } = CONFIG.weapon;
-    const slack = this.cfg.slackMs;
-    return new Weapon({ magazine, cooldownMs: cooldownMs - slack, reloadMs: reloadMs - slack });
+  private newWeapon(gun: GunId): Weapon {
+    return new Weapon(GUNS[gun], this.cfg.slackMs);
   }
 
   private freeName(wanted: string, id: number): string {

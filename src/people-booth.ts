@@ -1,7 +1,10 @@
 import type { Booth, ShotOutcome } from './booth';
 import { CONFIG } from './config';
+import type { GunSpec } from './core/guns';
 import { HealthBook } from './core/health';
-import { describeShot, PeopleWatcher } from './people-watcher';
+import type { ShotResult } from './core/shooting';
+import type { Game } from './game';
+import { describeShot, isMiss, PeopleWatcher, SecondLook } from './people-watcher';
 import type { Overlay } from './ui/overlay';
 import type { BodySense } from './vision/body-sense';
 import type { Detector } from './vision/detector';
@@ -11,15 +14,19 @@ export class PeopleBooth implements Booth {
   private readonly health = new HealthBook();
   private readonly reviveAt = new Map<number, number>();
   private readonly watcher: PeopleWatcher;
+  private readonly late: SecondLook;
+  private game: Game | null = null;
 
   constructor(
     video: HTMLVideoElement,
     view: Overlay,
     detector: Detector,
     private readonly body: BodySense,
+    gun: GunSpec,
   ) {
     body.start();
     this.watcher = new PeopleWatcher(video, view, detector, {
+      gun,
       personOf: ({ id }, now) => {
         const reviveAt = this.reviveAt.get(id);
         return {
@@ -32,6 +39,11 @@ export class PeopleBooth implements Booth {
       onForget: (ids) => ids.forEach((id) => this.revive(id)),
       gazeAt: (time) => body.heading.gaze(time),
     });
+    this.late = new SecondLook(this.watcher);
+  }
+
+  attach(game: Game): void {
+    this.game = game;
   }
 
   start(now: number): void {
@@ -44,6 +56,7 @@ export class PeopleBooth implements Booth {
 
   update(now: number, delta: number, zoom: number, aiming: boolean): void {
     this.watcher.update(now, delta, zoom, aiming);
+    this.late.update(now);
     for (const [id, at] of this.reviveAt) if (now >= at) this.revive(id);
   }
 
@@ -58,6 +71,12 @@ export class PeopleBooth implements Booth {
 
   shoot(now: number): ShotOutcome {
     const result = this.watcher.judge(now);
+    if (!isMiss(result)) return this.settle(result, now);
+    this.late.add(now, (later) => this.game?.report(this.settle(later, performance.now())));
+    return { text: '', tone: 'plain', log: describeShot(result) };
+  }
+
+  private settle(result: ShotResult, now: number): ShotOutcome {
     const log = describeShot(result);
     if (!result.hit) return { text: result.reason === 'already-out' ? 'คนนี้ออกแล้ว' : 'พลาด', tone: 'plain', log };
 

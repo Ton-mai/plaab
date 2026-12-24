@@ -28,7 +28,7 @@ export interface ArenaOptions {
 }
 
 export const TYPICAL: ArenaOptions = {
-  players: 3, seconds: 120, seed: 1, driftPerMinute: 1.5, compassError: 20, poseError: 25, poseFlip: 0.06, gripError: 12, detect: 0.88, strangers: 0, wait: 0.7, scan: false,
+  players: 3, seconds: 120, seed: 1, driftPerMinute: 1.5, compassError: 20, poseError: 25, poseFlip: 0.06, gripError: 12, detect: 0.88, strangers: 0, wait: CONFIG.room.claimWaitMs / 1000, scan: false,
   use: { facing: true, mutual: true, walking: true },
 };
 

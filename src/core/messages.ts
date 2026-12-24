@@ -1,14 +1,16 @@
 import { CONFIG } from '../config';
+import { isGun, LARGEST_MAGAZINE, type GunId } from './guns';
 import { cleanName, type JoinRefusal, type MatchEvent, type Phase, type PlayerView, type Snapshot } from './match';
 import type { Sense } from './recognizer';
 import type { Zone } from './shooting';
 
 /** เปลี่ยนเมื่อข้อความเข้ากันไม่ได้กับเวอร์ชันก่อน */
-export const PROTOCOL = 5;
+export const PROTOCOL = 6;
 
 export type ToHost =
   | { type: 'hello'; version: number; token: string; name: string }
   | { type: 'compass'; works: boolean }
+  | { type: 'gun'; gun: GunId }
   | { type: 'sense'; sense: Sense }
   | { type: 'claim'; shot: number; target: number; zone: Zone }
   | { type: 'fire'; shot: number; target: number | null; zone: Zone }
@@ -44,6 +46,8 @@ export function parseToHost(raw: unknown): ToHost | null {
         : null;
     case 'compass':
       return typeof raw.works === 'boolean' ? { type: 'compass', works: raw.works } : null;
+    case 'gun':
+      return isGun(raw.gun) ? { type: 'gun', gun: raw.gun } : null;
     case 'sense': {
       const sense = parseSense(raw.sense);
       return sense && { type: 'sense', sense };
@@ -99,8 +103,8 @@ function parseState(raw: unknown): Snapshot | null {
   const players: PlayerView[] = [];
   for (const p of raw.players as unknown[]) {
     if (!isObject(p) || !isCount(p.id) || !isText(p.name, 200) || !isCount(p.hp) || typeof p.online !== 'boolean' || typeof p.ready !== 'boolean') return null;
-    if (typeof p.compass !== 'boolean') return null;
-    players.push({ id: p.id, name: cleanName(p.name), compass: p.compass, hp: Math.min(p.hp, CONFIG.damage.maxHp), online: p.online, ready: p.ready });
+    if (typeof p.compass !== 'boolean' || !isGun(p.gun)) return null;
+    players.push({ id: p.id, name: cleanName(p.name), gun: p.gun, compass: p.compass, hp: Math.min(p.hp, CONFIG.damage.maxHp), online: p.online, ready: p.ready });
   }
   return { phase: raw.phase, startsInMs: raw.startsInMs, round: raw.round, winner: raw.winner, players };
 }
@@ -120,7 +124,7 @@ function parseSense(raw: unknown): Sense | null {
 
 function parseEvent(raw: unknown): MatchEvent | null {
   if (!isObject(raw) || !isCount(raw.by)) return null;
-  if (raw.type === 'rejected') return isCount(raw.ammo) && raw.ammo <= CONFIG.weapon.magazine ? { type: 'rejected', by: raw.by, ammo: raw.ammo } : null;
+  if (raw.type === 'rejected') return isCount(raw.ammo) && raw.ammo <= LARGEST_MAGAZINE ? { type: 'rejected', by: raw.by, ammo: raw.ammo } : null;
   if (raw.type !== 'shot' || !isCount(raw.target) || !isZone(raw.zone) || !isCount(raw.damage) || !isCount(raw.hp)) return null;
   return { type: 'shot', by: raw.by, target: raw.target, zone: raw.zone, damage: raw.damage, hp: raw.hp };
 }

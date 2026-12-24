@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import { settings } from '../settings';
 
 export type CameraProblem = 'insecure' | 'unsupported' | 'denied' | 'missing' | 'busy' | 'unknown';
 
@@ -23,14 +24,17 @@ const videoTrack = (stream: MediaStream) => stream.getVideoTracks()[0];
 const close = (stream: MediaStream) => stream.getTracks().forEach((track) => track.stop());
 const capabilities = (track: MediaStreamTrack | undefined): LensCapabilities => track?.getCapabilities?.() ?? {};
 
-const { sizes, firstStep } = CONFIG.camera;
+const { sizes } = CONFIG.camera;
 const isAndroid = () => /Android/.test(navigator.userAgent);
-/** ขั้นความละเอียดที่ใช้อยู่ จำไว้จนปิดเกม เครื่องที่เคยกระตุกจะได้ไม่ต้องกระตุกซ้ำ */
-let step: number | undefined;
+/** ขั้นความละเอียดที่ใช้อยู่ จำไว้จนปิดเกม เครื่องที่เคยกระตุกจะได้ไม่ต้องกระตุกซ้ำ จนกว่าผู้เล่นจะเลือกใหม่ */
+let step = 0;
+let chosen = 0;
 
 function sizeStep(): number {
-  const memory = (navigator as { deviceMemory?: number }).deviceMemory;
-  step ??= isAndroid() ? ((memory ?? 0) >= CONFIG.camera.strongMemoryGb ? firstStep.strong : firstStep.weak) : firstStep.iphone;
+  if (chosen !== settings.camera) {
+    chosen = settings.camera;
+    step = sizes.findIndex(([, height]) => height === chosen);
+  }
   return step;
 }
 
@@ -188,8 +192,14 @@ export class Camera {
     void this.resize(videoTrack(this.stream)).finally(() => (this.lowering = false));
   }
 
+  /** ผู้เล่นเลือกความชัดใหม่ระหว่างเล่น ใช้ทันที */
+  applyChoice(): void {
+    if (chosen !== settings.camera && this.stream) void this.resize(videoTrack(this.stream));
+  }
+
   private async resize(track: MediaStreamTrack | undefined): Promise<void> {
-    await track?.applyConstraints(sizeWanted()).catch((error: unknown) => console.warn('ลดความละเอียดไม่ได้', error));
+    this.slowMs = 0;
+    await track?.applyConstraints(sizeWanted()).catch((error: unknown) => console.warn('เปลี่ยนความละเอียดไม่ได้', error));
     await tune(track);
   }
 

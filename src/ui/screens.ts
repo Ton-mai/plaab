@@ -1,10 +1,11 @@
-import { CONFIG } from '../config';
+import { GUNS } from '../core/guns';
 import { SKIN_COLORS } from '../gun/skins';
 import type { GunView } from '../gun/view';
 import { installOffer, watchInstallOffer } from '../pwa/install';
-import { saveSettings, settings, SKINS, type Skin } from '../settings';
+import { CAMERA_NAMES, cameraChoices, saveSettings, settings, SKINS, type Skin } from '../settings';
 import type { CameraProblem } from '../vision/camera';
 import { ICONS, logo, TICKS } from './art';
+import { gunStrip } from './gun-strip';
 import { type ModePicture, modePictures } from './pictures';
 
 export function screen(name: string, html: string): HTMLElement {
@@ -151,8 +152,6 @@ export interface HomeActions {
 
 export function homeScreen(gun: GunView | null, actions: HomeActions): HTMLElement {
   const skins = Object.keys(SKINS) as Skin[];
-  const { weapon, damage } = CONFIG;
-  const stat = (label: string, value: string, unit = '') => `<div><dt>${label}</dt><dd>${value}<small>${unit}</small></dd></div>`;
   const el = screen(
     'home',
     `<div class="gun-stand"></div>
@@ -164,12 +163,7 @@ export function homeScreen(gun: GunView | null, actions: HomeActions): HTMLEleme
          <button class="round-button" data-id="settings" type="button" aria-label="ตั้งค่า">${ICONS.gear}</button>
        </nav>
      </header>
-     <dl class="stats">
-       ${stat('กระสุน', String(weapon.magazine), 'นัด')}
-       ${stat('ยิงโดนตัว', `-${damage.body}`)}
-       ${stat('ยิงโดนหัว', `-${damage.head}`)}
-       ${stat('รีโหลด', (weapon.reloadMs / 1000).toFixed(1), 'วิ')}
-     </dl>
+     <section class="gun-info" aria-live="polite"><h1></h1><dl class="stats"></dl></section>
      <footer class="bottombar">
        <fieldset class="skins"><legend>สีปืน</legend>
          ${skins
@@ -182,12 +176,29 @@ export function homeScreen(gun: GunView | null, actions: HomeActions): HTMLEleme
        <button class="main-button big" data-id="play" type="button">เล่น</button>
      </footer>`,
   );
+  const showInfo = () => {
+    const { name, magazine, body, head, reloadMs, cooldownMs, auto } = GUNS[settings.gun];
+    const stat = (label: string, value: string, unit = '') => `<div><dt>${label}</dt><dd>${value}<small>${unit}</small></dd></div>`;
+    el.querySelector('.gun-info h1')!.textContent = name;
+    el.querySelector('.stats')!.innerHTML =
+      stat('โดนตัว', `-${body}`) + stat('โดนหัว', `-${head}`) + stat('กระสุน', String(magazine), 'นัด') +
+      stat(auto ? 'ยิงรัว' : 'ยิงได้', (1000 / cooldownMs).toFixed(1), 'นัด/วิ') + stat('รีโหลด', (reloadMs / 1000).toFixed(1), 'วิ');
+  };
+  const strip = gunStrip(settings.gun, settings.skin, (id) => {
+    saveSettings({ gun: id });
+    showInfo();
+    // ให้ปุ่มเปลี่ยนก่อน โมเดลที่ยังไม่เคยเปิดใช้เวลาสร้างครู่หนึ่ง
+    requestAnimationFrame(() => setTimeout(() => el.isConnected && gun?.setGun(settings.gun)));
+  });
+  el.querySelector('.bottombar')!.prepend(strip.el);
+  showInfo();
   for (const input of el.querySelectorAll<HTMLInputElement>('input[name=skin]')) {
     input.checked = input.value === settings.skin;
     input.addEventListener('change', () => {
       const skin = input.value as Skin;
       saveSettings({ skin });
       gun?.setSkin(skin);
+      strip.setSkin(skin);
     });
   }
   on(el, 'play', actions.play);
@@ -202,7 +213,7 @@ export function homeScreen(gun: GunView | null, actions: HomeActions): HTMLEleme
   };
   watchInstallOffer(showInstall);
   showInstall();
-  gun?.setCharge(CONFIG.weapon.magazine);
+  gun?.setGun(settings.gun);
   gun?.mount(el.querySelector('.gun-stand')!, 'showcase');
   // ถ่ายภาพการ์ดโหมดไว้ก่อน กดเล่นแล้วจะได้ไม่ต้องรอ
   setTimeout(() => el.isConnected && modePictures(gun), 500);
@@ -258,7 +269,23 @@ export function settingsList(onChange: () => void): HTMLElement {
     });
     list.append(row);
   }
+  list.append(cameraChoice(onChange));
   return list;
+}
+
+function cameraChoice(onChange: () => void): HTMLElement {
+  const set = document.createElement('fieldset');
+  set.className = 'choice';
+  set.innerHTML = `<legend>ความชัดกล้อง</legend>
+    <div>${cameraChoices()
+      .map((height) => `<label><input type="radio" name="camera" value="${height}"${height === settings.camera ? ' checked' : ''} /><span>${CAMERA_NAMES[height]}</span></label>`)
+      .join('')}</div>
+    <p>ยิ่งชัดยิ่งกินแบตและเครื่องร้อน ถ้าภาพกระตุกเกมลดให้เอง</p>`;
+  set.addEventListener('change', (e) => {
+    saveSettings({ camera: Number((e.target as HTMLInputElement).value) });
+    onChange();
+  });
+  return set;
 }
 
 export function openDialog(title: string, body: Node | string, actions: [label: string, run: () => void][] = []): HTMLDialogElement {
@@ -294,6 +321,7 @@ export function openDialog(title: string, body: Node | string, actions: [label: 
 export const HELP_HTML = `<ol class="help">
   <li>ถือเครื่องแนวนอน ให้เห็นหัวและไหล่ของเพื่อนในภาพ</li>
   <li>วางเป้ากลางจอทับตัวเพื่อน เป้าเปลี่ยนสีเมื่อยิงโดนได้</li>
+  <li>เลือกปืนที่หน้าแรกหรือในห้องรอ ปืนกลมือกับไรเฟิลกดค้างแล้วยิงรัว</li>
   <li>กดยิง ถ้าเป้าอยู่ไกลให้กดปุ่มเล็งค้างไว้เพื่อซูม ปล่อยแล้วกลับปกติ</li>
   <li>กระสุนหมดแล้วกดรีโหลด</li>
   <li>ห้องเพื่อน: คนหนึ่งสร้างห้อง ที่เหลือใส่รหัส 4 ตัว เล่นได้ 2-4 คน</li>

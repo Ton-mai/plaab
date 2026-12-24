@@ -4,22 +4,24 @@ import { afterTurn } from '../src/core/geometry';
 import { HealthBook } from '../src/core/health';
 import { DetectionPacer } from '../src/core/pacer';
 import { Tracker } from '../src/core/tracker';
+import { GUN_IDS, GUNS } from '../src/core/guns';
 import { Weapon } from '../src/core/weapon';
 import { standingPose } from './helpers';
 
 describe('Weapon', () => {
-  const { magazine, cooldownMs, reloadMs } = CONFIG.weapon;
+  const gun = GUNS.laser;
+  const { magazine, cooldownMs, reloadMs } = gun;
 
-  it('ยิงได้ 17 นัดแล้วหมด', () => {
-    const w = new Weapon();
+  it('ยิงได้ครบซองแล้วหมด', () => {
+    const w = new Weapon(gun);
     let now = 0;
-    for (let i = 0; i < 17; i++, now += cooldownMs) expect(w.trigger(now)).toBe('fired');
+    for (let i = 0; i < magazine; i++, now += cooldownMs) expect(w.trigger(now)).toBe('fired');
     expect(w.ammo).toBe(0);
     expect(w.trigger(now)).toBe('empty');
   });
 
   it('คูลดาวน์ไม่กินกระสุน', () => {
-    const w = new Weapon();
+    const w = new Weapon(gun);
     w.trigger(0);
     expect(w.trigger(cooldownMs - 1)).toBe('cooldown');
     expect(w.ammo).toBe(magazine - 1);
@@ -27,7 +29,7 @@ describe('Weapon', () => {
   });
 
   it('รีโหลดแล้วเต็มเมื่อครบเวลา และยิงระหว่างรีโหลดไม่ได้', () => {
-    const w = new Weapon();
+    const w = new Weapon(gun);
     expect(w.reload(0)).toBe(false);
     w.trigger(0);
     expect(w.reload(1000)).toBe(true);
@@ -41,9 +43,22 @@ describe('Weapon', () => {
   });
 });
 
+describe('ปืนทุกกระบอก', () => {
+  it('หัวแรงกว่าตัว ระยะเฉียดไม่เกินเขตที่กันโดนผิดคน และแรงรวมใกล้เคียงกัน', () => {
+    const power = GUN_IDS.map((id) => {
+      const g = GUNS[id];
+      expect(g.head).toBeGreaterThan(g.body);
+      expect(g.assist).toBeLessThan(1);
+      return (g.magazine * g.body) / (g.magazine * g.cooldownMs + g.reloadMs);
+    });
+    expect(Math.max(...power) / Math.min(...power)).toBeLessThan(1.35);
+  });
+});
+
 describe('HealthBook', () => {
   it('โดนหัวแรงกว่าโดนตัว เลือดหมดแล้วออก ไม่ติดลบ', () => {
-    const { maxHp, head, body } = CONFIG.damage;
+    const { maxHp } = CONFIG.damage;
+    const { head, body } = GUNS.laser;
     const h = new HealthBook();
     expect(h.damage(1, head)).toBe(maxHp - head);
     expect(h.damage(1, body)).toBe(maxHp - head - body);
@@ -132,17 +147,17 @@ describe('DetectionPacer', () => {
     p.onInference(20);
     p.onFrame(5000);
     for (let i = 0; i < 60; i++) p.onFrame(16);
-    expect(p.intervalMs).toBe(50);
+    expect(p.intervalMs).toBe(CONFIG.pacing.minIntervalMs);
     for (let i = 0; i < 60; i++) p.onFrame(80);
     expect(p.intervalMs).toBeGreaterThan(80);
     for (let i = 0; i < 1000; i++) p.onFrame(16);
-    expect(p.intervalMs).toBe(50);
+    expect(p.intervalMs).toBe(CONFIG.pacing.minIntervalMs);
   });
 
   it('โหมดประหยัดแบตของ iPhone (30 FPS) ไม่นับว่ากระตุก', () => {
     const p = new DetectionPacer(0.8);
     for (let i = 0; i < 300; i++) p.onFrame(33.4);
-    expect(p.intervalMs).toBe(50);
+    expect(p.intervalMs).toBe(CONFIG.pacing.minIntervalMs);
   });
 });
 

@@ -1,9 +1,12 @@
 import { CONFIG } from '../config';
+import { GUNS, type GunId } from '../core/guns';
 import { startProblem } from '../core/match';
 import { CODE_LENGTH, cleanCode } from '../core/room-code';
 import type { GunView } from '../gun/view';
 import type { JoinProblem, Room } from '../net/room';
 import { ICONS, TICKS } from './art';
+import { gunPicture, gunStrip } from './gun-strip';
+import { settings } from '../settings';
 import { playerPicture } from './pictures';
 import { button, on, screen } from './screens';
 
@@ -99,6 +102,7 @@ export const JOIN_HELP: Record<JoinProblem, string> = {
 
 export interface LobbyActions {
   start: () => void;
+  pick: (id: GunId) => void;
   share: () => Promise<string>;
   leave: () => void;
 }
@@ -120,6 +124,7 @@ export function lobbyScreen(gun: GunView | null, room: Room, actions: LobbyActio
      <ul class="seats"></ul>
      <footer class="lobby-foot"><p class="lobby-status" role="status"></p></footer>`,
   );
+  el.querySelector('.lobby-foot')!.prepend(gunStrip(settings.gun, settings.skin, actions.pick).el);
   on(el, 'leave', actions.leave);
   if (room.isHost) on(el, 'start', actions.start);
   on(el, 'share', () => void actions.share().then((text) => (button(el, 'share').querySelector('span')!.textContent = text)));
@@ -139,10 +144,10 @@ export function lobbyScreen(gun: GunView | null, room: Room, actions: LobbyActio
     item.className = 'seat';
     item.classList.toggle('offline', !player.online);
     const picture = playerPicture(gun, index);
-    item.innerHTML = `<span class="seat-picture">${picture ? `<img src="${picture}" alt="" />` : ''}</span><strong></strong><span class="seat-note"></span>`;
+    item.innerHTML = `<span class="seat-picture">${picture ? `<img src="${picture}" alt="" />` : ''}</span><img class="seat-gun" src="${gunPicture(player.gun, 'black')}" alt="" /><strong></strong><span class="seat-note"></span>`;
     // ชื่อมาจากเครื่องอื่น ใส่เป็นข้อความเท่านั้น
     item.querySelector('strong')!.textContent = player.name;
-    item.querySelector('.seat-note')!.textContent = !player.online ? 'หลุด กำลังรอกลับมา' : player.compass ? 'เซนเซอร์พร้อม' : 'เซนเซอร์ปิดอยู่';
+    item.querySelector('.seat-note')!.textContent = !player.online ? 'หลุด กำลังรอกลับมา' : player.compass ? GUNS[player.gun].name : 'เซนเซอร์ปิดอยู่';
     const tag = player.id === winner ? 'ผู้ชนะ' : player.id === room.me ? 'คุณ' : '';
     if (tag) {
       const badge = document.createElement('em');

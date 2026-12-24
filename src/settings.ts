@@ -1,25 +1,40 @@
+import { CONFIG } from './config';
+import { isGun, type GunId } from './core/guns';
 import { cleanName } from './core/match';
 
 /** ค่าที่ผู้เล่นเลือกเอง จำไว้ในเครื่องนี้เท่านั้น (ค่าปรับสมดุลเกมอยู่ใน config.ts) */
 export const SKINS = {
   white: 'ขาว',
   black: 'ดำ',
+  sand: 'ทราย',
   orange: 'ส้ม',
 } as const;
 
 export type Skin = keyof typeof SKINS;
 
+/** ชื่อเรียกความชัดกล้องตามความสูงของภาพ ขนาดจริงอยู่ใน config.ts */
+export const CAMERA_NAMES: Readonly<Record<number, string>> = { 720: 'HD', 1080: 'Full HD', 1440: '2K', 2160: '4K' };
+
+/** ความชัดที่เครื่องนี้เลือกได้ จากเบาไปชัด */
+export function cameraChoices(userAgent = navigator.userAgent): number[] {
+  const limit = /iPhone|iPod/.test(userAgent) ? CONFIG.camera.maxHeightIphone : Infinity;
+  return CONFIG.camera.sizes.map(([, height]) => height as number).filter((height) => height <= limit).reverse();
+}
+
 export interface Settings {
+  gun: GunId;
   skin: Skin;
   sound: boolean;
   vibrate: boolean;
   debug: boolean;
+  /** ความสูงของภาพกล้องที่ขอ */
+  camera: number;
   /** ชื่อที่ใช้ในห้อง */
   name: string;
 }
 
 const KEY = 'plaab.settings';
-const DEFAULTS: Settings = { skin: 'white', sound: true, vibrate: true, debug: false, name: '' };
+const DEFAULTS: Settings = { gun: 'rifle', skin: 'white', sound: true, vibrate: true, debug: false, camera: 1080, name: '' };
 
 export function parseSettings(raw: string | null): Settings {
   let saved: Partial<Record<keyof Settings, unknown>> = {};
@@ -34,10 +49,12 @@ export function parseSettings(raw: string | null): Settings {
     return typeof value === 'boolean' ? value : DEFAULTS[key];
   };
   return {
+    gun: isGun(saved.gun) ? saved.gun : DEFAULTS.gun,
     skin: typeof saved.skin === 'string' && Object.hasOwn(SKINS, saved.skin) ? (saved.skin as Skin) : DEFAULTS.skin,
     sound: flag('sound'),
     vibrate: flag('vibrate'),
     debug: flag('debug'),
+    camera: CONFIG.camera.sizes.some(([, height]) => height === saved.camera) ? (saved.camera as number) : DEFAULTS.camera,
     name: typeof saved.name === 'string' ? cleanName(saved.name) : DEFAULTS.name,
   };
 }

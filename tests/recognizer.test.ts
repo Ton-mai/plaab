@@ -119,6 +119,17 @@ describe('ระบุคนจากเซนเซอร์', () => {
     const who = watch(oriented([A, B]), same, [sense(0), sense(0)]);
     expect([who(1), who(2)]).toEqual([null, null]);
   });
+  it('เพื่อนหลบไปแล้วโผล่กลับมาที่เดิม จำได้ทันที แต่ไปโผล่ที่อื่นหรือหายไปนานต้องดูหลักฐานใหม่', () => {
+    const seenAgain = (bearing: number, awayMs: number) => {
+      const r = oriented([A, B]);
+      watch(r, [sight(1, 10, { facing: 180 * RAD })], [sense(60), sense(180, { halfFov: 0 })]);
+      const from = 1500 + awayMs;
+      return watch(r, [sight(2, bearing)], [sense(null), sense(null)], CONFIG.recognition.minWatchMs, from)(2);
+    };
+    expect(seenAgain(12, 500)).toBe(B);
+    expect(seenAgain(-25, 500)).toBeNull();
+    expect(seenAgain(12, 30_000)).toBeNull();
+  });
   it('คนที่ไม่ตรงกับเครื่องไหนเลยไม่ใช่ผู้เล่น', () => {
     const stranger = watch(oriented([A, B]), [sight(1, 0, { facing: 180 * RAD })], [sense(0), sense(20)]);
     expect(stranger(1)).toBeNull();
@@ -256,18 +267,19 @@ describe('จากภาพถึงชื่อคน', () => {
 
 // จำลองหลายเกมต่อข้อ เครื่องช้าใช้เวลาเกินห้าวินาที
 describe('ความแม่นในสนามจำลอง', { timeout: 60_000 }, () => {
-  it('สองคน: รู้ว่าเป็นคู่แข่งเกือบทุกนัด และคนเดินผ่านแทบไม่โดน', () => {
-    expect(playMany({ players: 2 }, 10).right).toBeGreaterThan(0.9);
+  // ยิงง่ายแลกกับการที่คนนอกถูกนับเป็นคู่แข่งบ้าง ถ้ายืนอยู่ทางเดียวกัน
+  it('สองคน: รู้ว่าเป็นคู่แข่งเกือบทุกนัด และเล็งคนเดินผ่านส่วนใหญ่ไม่นับ', () => {
+    expect(playMany({ players: 2 }, 10).right).toBeGreaterThan(0.95);
     const r = playMany({ players: 2, strangers: 1 }, 10);
-    expect(r.right).toBeGreaterThan(0.8);
-    expect(r.strangerHit).toBeLessThan(0.25);
+    expect(r.right).toBeGreaterThan(0.9);
+    expect(r.strangerHit).toBeLessThan(0.4);
   });
   it('สามคน: ส่วนใหญ่รู้ตัว และแทบไม่ผิดคน', () => {
     const r = playMany({}, 10);
     expect(r.shots).toBeGreaterThan(300);
-    expect(r.right).toBeGreaterThan(0.8);
-    expect(r.wrong).toBeLessThan(0.015);
-    expect(playMany({ strangers: 1 }, 10).strangerHit).toBeLessThan(0.2);
+    expect(r.right).toBeGreaterThan(0.85);
+    expect(r.wrong).toBeLessThan(0.02);
+    expect(playMany({ strangers: 1 }, 10).strangerHit).toBeLessThan(0.25);
   });
   it('สี่คน: ผิดคนยังน้อย', () => {
     const r = playMany({ players: 4 }, 10);

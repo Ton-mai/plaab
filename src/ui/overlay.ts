@@ -34,6 +34,8 @@ const FONT = '"Anuphan Variable", sans-serif';
 
 /** หลอดเลือดแบ่งช่องได้มากสุดเท่านี้ ถี่กว่านี้ช่องเล็กจนมองไม่ออก */
 const MAX_NOTCHES = 10;
+/** เลือดต่อหนึ่งช่องในหลอด */
+const NOTCH_HP = 25;
 
 /** วาดกรอบ หลอดเลือด ลำแสง และตัวเลขดาเมจทับวิดีโอ */
 export class Overlay {
@@ -96,7 +98,7 @@ export class Overlay {
     if (t.head) this.corners(t.head, color);
   }
 
-  /** หลอดเลือดตัดเฉียง ช่องละหนึ่งนัดที่โดนตัวถ้าไม่ถี่เกินไป ขาวตอนปกติ ส้มเมื่อใกล้หมด */
+  /** หลอดเลือดตัดเฉียง แบ่งเป็นช่องถ้าไม่ถี่เกินไป ขาวตอนปกติ ส้มเมื่อใกล้หมด */
   health(centreX: number, top: number, targetWidth: number, ratio: number, text: string, maxHp: number = CONFIG.damage.maxHp): void {
     const { ctx } = this;
     const [height, lean, gap] = [9, 4, 2];
@@ -113,7 +115,7 @@ export class Overlay {
       ctx.fill();
     };
     bar(x, x + width, 'rgb(21 24 27 / 0.75)', 3.5);
-    const count = Math.min(MAX_NOTCHES, Math.round(maxHp / CONFIG.damage.body));
+    const count = Math.min(MAX_NOTCHES, Math.round(maxHp / NOTCH_HP));
     const size = (width + gap) / count;
     const color = ratio > 0.34 ? COLORS.white : COLORS.accent;
     for (let i = 0; i < count; i++) {
@@ -180,6 +182,27 @@ export class Overlay {
       ctx.beginPath();
       ctx.moveTo(from.x, from.y);
       ctx.lineTo(to.x, to.y);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** แนวกระสุนพุ่งจากปากกระบอกเข้าเป้า progress 0-1 */
+  tracer(from: Point, to: Point, progress: number): void {
+    const { ctx } = this;
+    const along = (k: number) => [from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k] as const;
+    const [tail, head] = [clamp(progress * 1.5 - 0.5, 0, 1), clamp(progress * 1.5, 0, 1)];
+    ctx.lineCap = 'round';
+    for (const [color, width, alpha] of [
+      [COLORS.accent, 6, 0.45],
+      ['#ffe2b8', 2.2, 1],
+    ] as const) {
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(...along(tail));
+      ctx.lineTo(...along(head));
       ctx.stroke();
     }
     ctx.globalAlpha = 1;

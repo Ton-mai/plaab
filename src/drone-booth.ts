@@ -2,6 +2,7 @@ import { Quaternion } from 'three';
 import type { Booth, ShotOutcome } from './booth';
 import { CONFIG } from './config';
 import { DroneField } from './core/drones';
+import type { GunSpec } from './core/guns';
 import { coverTransform } from './core/geometry';
 import { focalLength, forward, heading, project, toCamera } from './core/orientation';
 import type { DroneView } from './drone/view';
@@ -31,6 +32,7 @@ export class DroneBooth implements Booth {
     private readonly hud: Hud,
     private readonly overlay: Overlay,
     private readonly view: DroneView,
+    private readonly gun: GunSpec,
   ) {
     hud.mountScene(view.canvas);
     this.showScore();
@@ -73,7 +75,7 @@ export class DroneBooth implements Booth {
   }
 
   shoot(): ShotOutcome {
-    const shot = this.field.shoot(forward(this.rotation));
+    const shot = this.field.shoot(forward(this.rotation), this.gun);
     this.shots += 1;
     if (shot.hit) this.hits += 1;
     this.showScore();

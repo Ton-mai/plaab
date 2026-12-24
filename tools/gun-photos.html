@@ -1,0 +1,54 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>ถ่ายภาพปืนสำหรับหน้าเลือกปืน</title>
+<!-- เครื่องมือตอนพัฒนา ไม่อยู่ในเกมจริง: แก้โมเดลปืนแล้วเปิด npm run dev ไปที่ /tools/gun-photos.html กดแต่ละภาพเพื่อบันทึกลง public/guns -->
+<style>
+  body { font-family: sans-serif; background: #cfd5da; display: grid; grid-template-columns: repeat(4, 240px); gap: 12px; }
+</style>
+<script type="module">
+  import * as THREE from 'three';
+  import '@fontsource-variable/anuphan';
+  import { createStudio } from '/src/three/studio.ts';
+  import { SKIN_COLORS } from '/src/gun/skins.ts';
+  import { buildLaser } from '/src/gun/laser.ts';
+  import { buildPistol } from '/src/gun/pistol.ts';
+  import { buildRifle } from '/src/gun/rifle.ts';
+  import { buildShotgun } from '/src/gun/shotgun.ts';
+  import { buildSmg } from '/src/gun/smg.ts';
+  import { buildSniper } from '/src/gun/sniper.ts';
+
+  const [width, height] = [480, 192];
+  const guns = { pistol: buildPistol, smg: buildSmg, rifle: buildRifle, shotgun: buildShotgun, sniper: buildSniper, laser: buildLaser };
+  await document.fonts.load('600 20px "Anuphan Variable"');
+  const { renderer, scene } = createStudio({ shadows: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(width, height, false);
+  const camera = new THREE.PerspectiveCamera(12, width / height, 0.1, 100);
+  for (const [id, build] of Object.entries(guns)) {
+    const gun = build();
+    gun.left.group.visible = gun.right.group.visible = gun.flash.visible = false;
+    gun.setCharge(1, 1);
+    // ลูกซองที่มือถือมาใส่ เห็นเฉพาะตอนรีโหลด
+    gun.mag.visible = gun.reload.mag[0][5] > 0.5;
+    const box = new THREE.Box3();
+    for (const part of gun.root.children) if (part.visible && !(part instanceof THREE.Sprite)) box.expandByObject(part);
+    const [size, centre] = [box.getSize(new THREE.Vector3()), box.getCenter(new THREE.Vector3())];
+    const rig = new THREE.Group().add(gun.root);
+    gun.root.position.copy(centre).negate();
+    rig.rotation.set(0.12, -0.16, 0, 'YXZ');
+    rig.scale.setScalar(Math.min(6 / size.x, 2.35 / size.y));
+    scene.add(rig);
+    camera.position.z = 6.3 / (2 * Math.tan((6 * Math.PI) / 180) * camera.aspect);
+    for (const [skin, colors] of Object.entries(SKIN_COLORS)) {
+      gun.setSkin(colors);
+      renderer.render(scene, camera);
+      const link = document.createElement('a');
+      link.download = `${id}-${skin}.webp`;
+      link.href = renderer.domElement.toDataURL('image/webp', 0.82);
+      link.innerHTML = `<img src="${link.href}" width="240" alt="${link.download}" />`;
+      document.body.append(link);
+    }
+    scene.remove(rig);
+  }
+  document.body.dataset.done = '1';
+</script>

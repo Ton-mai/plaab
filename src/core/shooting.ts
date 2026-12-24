@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import type { GunSpec } from './guns';
 import { contains, distanceToCapsule, distanceToRect, type Capsule, type Point, type Rect } from './geometry';
 
 export type Zone = 'head' | 'body';
@@ -38,14 +39,21 @@ export type ShotResult =
 
 export interface ShotInput {
   aim: Point;
+  /** ดาเมจและระยะเฉียดขึ้นกับปืน */
+  gun: Pick<GunSpec, Zone | 'assist'>;
   targets: readonly ShotTarget[];
   detectorReady: boolean;
+  /** ระยะเฉียดขั้นต่ำ สำหรับคนไกลที่ตัวเล็กมาก */
+  minReach?: number;
   maxAgeMs?: number;
 }
 
-/** ตัดสินการยิงหนึ่งนัด aim กับกรอบต้องอยู่ในระบบพิกัดเดียวกัน */
+/**
+ * ตัดสินการยิงหนึ่งนัด aim กับกรอบต้องอยู่ในระบบพิกัดเดียวกัน
+ * เฉียดก็นับ เพราะภาพ มือ และตัวคนขยับไม่ตรงกันเป๊ะ คนที่รู้ว่าเป็นใครมาก่อนคนที่ยังไม่รู้เสมอ
+ */
 export function evaluateShot(input: ShotInput): ShotResult {
-  const { aim, targets, detectorReady, maxAgeMs = CONFIG.hit.maxAgeMs } = input;
+  const { aim, gun, targets, detectorReady, minReach = 0, maxAgeMs = CONFIG.hit.maxAgeMs } = input;
   if (!detectorReady) return { hit: false, reason: 'detector-down' };
   if (targets.length === 0) return { hit: false, reason: 'no-people' };
 
@@ -54,28 +62,23 @@ export function evaluateShot(input: ShotInput): ShotResult {
     return { hit: false, reason: 'stale', ageMs: Math.min(...targets.map((t) => t.ageMs)) };
   }
 
-  let front = fresh
+  const front = fresh
     .filter((t) => zoneAt(t, aim) !== null)
     .reduce<ShotTarget | null>((best, t) => (!best || t.size > best.size ? t : best), null);
+  const near = fresh.map((t) => ({ t, distance: distanceToTarget(t, aim) })).sort((a, b) => a.distance - b.distance);
+  const within = near.filter(({ t, distance }) => distance <= Math.max(minReach, t.size * gun.assist)).map(({ t }) => t);
 
-  if (!front) {
-    const near = fresh
-      .map((t) => ({ t, distance: distanceToTarget(t, aim) }))
-      .filter(({ distance }) => Number.isFinite(distance))
-      .sort((a, b) => a.distance / a.t.size - b.distance / b.t.size);
-    const [first, second] = near;
-    if (!first) return { hit: false, reason: 'no-people' };
-    // เฉียดนิดเดียวให้นับ เพราะภาพ มือ และตัวคนขยับไม่ตรงกันเป๊ะ
-    const { assist, assistAlone } = CONFIG.hit;
-    const between = second !== undefined && second.distance <= second.t.size * assistAlone;
-    if (between || first.distance > first.t.size * assist) return { hit: false, reason: 'outside', targetId: first.t.id, distance: first.distance };
-    front = first.t;
+  const chosen = front && !front.unsure ? front : (within.find((t) => !t.unsure && !t.out) ?? front ?? within[0]);
+  if (!chosen) {
+    const [first] = near;
+    if (!first || !Number.isFinite(first.distance)) return { hit: false, reason: 'no-people' };
+    return { hit: false, reason: 'outside', targetId: first.t.id, distance: first.distance };
   }
 
-  const zone = zoneAt(front, aim) ?? 'body';
-  if (front.unsure) return { hit: false, reason: 'unsure', targetId: front.id, zone };
-  if (front.out) return { hit: false, reason: 'already-out', targetId: front.id };
-  return { hit: true, targetId: front.id, zone, damage: CONFIG.damage[zone] };
+  const zone = zoneAt(chosen, aim) ?? 'body';
+  if (chosen.unsure) return { hit: false, reason: 'unsure', targetId: chosen.id, zone };
+  if (chosen.out) return { hit: false, reason: 'already-out', targetId: chosen.id };
+  return { hit: true, targetId: chosen.id, zone, damage: gun[zone] };
 }
 
 /** หัวมาก่อนลำตัวเมื่อสองกรอบซ้อนกัน */

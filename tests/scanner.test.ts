@@ -30,9 +30,12 @@ describe('Scanner', () => {
     expect(focus.y + focus.height).toBeGreaterThan(far.box.body!.y + far.box.body!.height);
     expect(Math.max(focus.width, focus.height)).toBeLessThan(frame.width / 2.5);
   });
-  it('คนใกล้หรือยืนห่างกันเต็มจอ: ดูทั้งภาพ', () => {
+  it('คนเดียวอยู่ใกล้จนเต็มจอ: ดูทั้งภาพ', () => {
     expect(cycle({ people: [person(960, 300, 8)], onTarget: true }).every(isFull)).toBe(true);
-    expect(cycle({ people: [person(200, 400, 0.6), person(1700, 400, 0.6)], onTarget: true }).every(isFull)).toBe(true);
+  });
+  it('คนยืนเต็มห้อง: ยังแบ่งรอบไปส่องกลางจอ คนที่เล็งอาจอยู่ข้างหลัง', () => {
+    const rects = cycle({ people: [person(200, 400, 0.6), person(1700, 400, 0.6)], onTarget: true });
+    expect(rects.map(isFull)).toEqual([true, false, false, true, false, false]);
   });
   it('ไม่เห็นมาสักพัก: เผื่อขอบกว้างขึ้น', () => {
     const [, fresh] = cycle({ people: [person(960, 400, 0.6)], onTarget: true });

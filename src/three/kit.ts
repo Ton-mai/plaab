@@ -31,11 +31,11 @@ export const slanted = (x: number, y: number, width: number, height: number, lea
   return [[x - w - h * lean, y - h], [x + w - h * lean, y - h], [x + w + h * lean, y + h], [x - w + h * lean, y + h]];
 };
 
-/** แผ่นหนาขอบลบมุม วางกลางแกน Z */
-export function slab(shape: THREE.Shape, depth: number, bevel: number): THREE.BufferGeometry {
+/** แผ่นหนาขอบลบมุม วางกลางแกน Z detail คือความละเอียดของขอบและมุมโค้ง */
+export function slab(shape: THREE.Shape, depth: number, bevel: number, detail: readonly [edge: number, corner: number] = [4, 10]): THREE.BufferGeometry {
   const inner = depth - bevel * 2;
   const geometry = new THREE.ExtrudeGeometry(shape, {
-    depth: inner, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 4, curveSegments: 10,
+    depth: inner, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: detail[0], curveSegments: detail[1],
   });
   return geometry.translate(0, 0, -inner / 2);
 }
@@ -57,6 +57,18 @@ export function pebble(x: number, y: number, z: number, e = 2.9, geometry: THREE
   return geometry;
 }
 
+/** กลับด้านตามแกน Z และกลับลำดับจุดด้วย ไม่อย่างนั้นผิวจะหันเข้าข้างใน */
+function mirrored(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const part = (geometry.index ? geometry.toNonIndexed() : geometry).scale(1, 1, -1);
+  for (const attribute of Object.values(part.attributes) as THREE.BufferAttribute[]) {
+    const { array, itemSize: n } = attribute;
+    for (let i = 0; i < array.length; i += n * 3) {
+      for (let k = 0; k < n; k++) [array[i + n + k], array[i + 2 * n + k]] = [array[i + 2 * n + k]!, array[i + n + k]!];
+    }
+  }
+  return part;
+}
+
 /** สะสมชิ้นส่วนแล้วรวมเป็น mesh เดียวต่อวัสดุ โมเดลละเอียดจึงไม่ทำให้มือถือช้า */
 export class Kit {
   private readonly parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
@@ -68,10 +80,10 @@ export class Kit {
     this.parts.set(material, [...(this.parts.get(material) ?? []), part]);
   }
 
-  /** ชิ้นเดียวกันทั้งซ้ายและขวา หมุนกลับด้านจึงอ่านตัวหนังสือได้ทั้งคู่ */
+  /** ชิ้นเดียวกันทั้งซ้ายและขวา */
   addSides(make: () => THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number): void {
     this.add(make(), material, x, y, z);
-    this.add(make().scale(1, 1, -1), material, x, y, -z);
+    this.add(mirrored(make()), material, x, y, -z);
   }
 
   build(parent: THREE.Object3D): void {

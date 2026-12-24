@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../src/config';
+import { GUNS } from '../src/core/guns';
 import { cleanName, Match } from '../src/core/match';
 import { parseToGuest, parseToHost } from '../src/core/messages';
 import { cleanCode, newRoomCode } from '../src/core/room-code';
 
 const { countdownMs, returnMs, lobbyReturnMs, claimMs } = CONFIG.room;
-const GAP = CONFIG.weapon.cooldownMs;
-const { maxHp, body, head } = CONFIG.damage;
+const GUN = GUNS.laser;
+const GAP = GUN.cooldownMs;
+/** เน็ตกระตุกแล้วนัดมาถึงพร้อมกันได้กี่นัด */
+const BURST = Math.floor(CONFIG.room.slackMs / GAP) + 1;
+const { body, head } = GUN;
+const { maxHp } = CONFIG.damage;
 
 function room(count: number): { match: Match; ids: number[] } {
   const match = new Match();
@@ -14,6 +19,7 @@ function room(count: number): { match: Match; ids: number[] } {
     const r = match.join(`t${i}`, `คน${i}`, 0);
     if ('refused' in r) throw new Error(r.refused);
     match.setCompass(r.id, true);
+    match.setGun(r.id, 'laser');
     return r.id;
   });
   return { match, ids };
@@ -34,9 +40,9 @@ function playing(count: number) {
 function knockOut(m: Match, by: number, target: number, from: number): number {
   let now = from;
   while (hp(m, target)! > 0 && m.snapshot(now).phase === 'playing') {
-    for (let i = 0; i < CONFIG.weapon.magazine; i++) m.fire(by, ++shot, target, 'head', (now += GAP));
+    for (let i = 0; i < GUN.magazine; i++) m.fire(by, ++shot, target, 'head', (now += GAP));
     m.reload(by, now);
-    now += CONFIG.weapon.reloadMs;
+    now += GUN.reloadMs;
   }
   return now;
 }
@@ -133,7 +139,7 @@ describe('ยิงแล้วเพิ่งรู้ว่าโดนใค�
   it('นัดที่คูลดาวน์ไม่ผ่าน แจ้งทีหลังก็ไม่นับ', () => {
     const { match, ids, t } = playing(3);
     const [a, b] = ids as [number, number];
-    match.fire(a, 503, null, 'body', t);
+    for (let i = 0; i < BURST; i++) match.fire(a, ++shot, null, 'body', t);
     match.fire(a, 504, null, 'body', t + 1);
     match.claim(a, 504, b, 'body', t + 2);
     expect(hp(match, b)).toBe(maxHp);
@@ -146,7 +152,7 @@ describe('ระหว่างเล่น', () => {
     match.start(0);
     allReady(match, ids, 0);
     match.fire(ids[0]!, ++shot, ids[1]!, 'body', countdownMs - 1);
-    expect(match.takeEvents()).toEqual([{ type: 'rejected', by: ids[0], ammo: CONFIG.weapon.magazine }]);
+    expect(match.takeEvents()).toEqual([{ type: 'rejected', by: ids[0], ammo: GUN.magazine }]);
     expect(hp(match, ids[1]!)).toBe(maxHp);
   });
 
@@ -158,26 +164,57 @@ describe('ระหว่างเล่น', () => {
     match.fire(a, ++shot, null, 'body', t + GAP * 2);
     expect(hp(match, b)).toBe(maxHp - body - head);
     expect(match.takeEvents()).toHaveLength(2);
+    for (let i = 1; i < BURST; i++) match.fire(a, ++shot, null, 'body', t + GAP * 2);
     match.fire(a, ++shot, b, 'body', t + GAP * 2 + 1);
-    expect(match.takeEvents()).toEqual([{ type: 'rejected', by: a, ammo: CONFIG.weapon.magazine - 3 }]);
+    expect(match.takeEvents()).toEqual([{ type: 'rejected', by: a, ammo: GUN.magazine - 2 - BURST }]);
+    expect(hp(match, b)).toBe(maxHp - body - head);
   });
 
   it('คูลดาวน์และกระสุนตัดสินที่เจ้าของห้อง ยอมให้เน็ตแกว่งเล็กน้อย', () => {
     const { match, ids, t } = playing(2);
     const [a, b] = ids as [number, number];
-    match.fire(a, ++shot, null, 'body', t);
-    match.fire(a, ++shot, b, 'body', t + GAP - CONFIG.room.slackMs);
+    for (let i = 0; i < BURST; i++) match.fire(a, ++shot, null, 'body', t);
+    match.fire(a, ++shot, b, 'body', t + GAP * BURST - CONFIG.room.slackMs);
     expect(hp(match, b)).toBe(maxHp - body);
-    match.fire(a, ++shot, b, 'body', t + GAP);
+    match.fire(a, ++shot, b, 'body', t + GAP * BURST - CONFIG.room.slackMs + 1);
     expect(hp(match, b)).toBe(maxHp - body);
-    let now = t + GAP;
-    for (let i = 0; i < CONFIG.weapon.magazine; i++) match.fire(a, ++shot, null, 'body', (now += GAP));
+    let now = t + GAP * BURST;
+    for (let i = 0; i < GUN.magazine; i++) match.fire(a, ++shot, null, 'body', (now += GAP));
     match.takeEvents();
     match.fire(a, ++shot, b, 'body', (now += GAP));
     expect(match.takeEvents()).toEqual([{ type: 'rejected', by: a, ammo: 0 }]);
     match.reload(a, now);
-    match.fire(a, ++shot, b, 'body', now + CONFIG.weapon.reloadMs);
+    match.fire(a, ++shot, b, 'body', now + GUN.reloadMs);
     expect(hp(match, b)).toBe(maxHp - body * 2);
+  });
+
+  it('เน็ตแกว่งแล้วนัดมาถึงเป็นกระจุกยังนับ แต่ยิงต่อเนื่องถี่กว่าปืนจริงไม่ได้', () => {
+    const { match, ids, t } = playing(2);
+    const a = ids[0]!;
+    // นัดที่สองมาช้า นัดที่สามจึงตามมาติด ๆ
+    for (const at of [0, GAP + 120, GAP * 2]) match.fire(a, ++shot, null, 'body', t + at);
+    expect(match.takeEvents()).toEqual([]);
+    for (let at = GAP * 2; at < GAP * 2 + 2000; at += 40) match.fire(a, ++shot, null, 'body', t + at);
+    const refused = match.takeEvents().length;
+    expect(refused).toBeGreaterThan(0);
+    expect(50 - refused).toBeLessThanOrEqual(Math.ceil((2000 + CONFIG.room.slackMs) / GAP));
+  });
+
+  it('ปืนแต่ละกระบอกใช้กระสุนและดาเมจของตัวเอง เปลี่ยนได้เฉพาะในห้องรอ', () => {
+    const { match, ids } = room(2);
+    const [a, b] = ids as [number, number];
+    match.setGun(a, 'sniper');
+    match.start(0);
+    allReady(match, ids, 0);
+    match.tick(countdownMs);
+    match.setGun(a, 'smg');
+    expect(match.snapshot(0).players.map((p) => p.gun)).toEqual(['sniper', 'laser']);
+    match.fire(a, ++shot, b, 'head', countdownMs);
+    match.fire(b, ++shot, a, 'body', countdownMs);
+    expect([hp(match, b), hp(match, a)]).toEqual([maxHp - GUNS.sniper.head, maxHp - body]);
+    match.takeEvents();
+    match.fire(a, ++shot, b, 'head', countdownMs + GAP);
+    expect(match.takeEvents()).toEqual([{ type: 'rejected', by: a, ammo: GUNS.sniper.magazine - 1 }]);
   });
 
   it('ยิงตัวเอง คนที่ออกแล้ว หรือ id มั่ว ไม่มีผล', () => {
@@ -239,17 +276,18 @@ describe('ข้อความระหว่างเครื่อง', () =
     expect(parseToGuest(wire({ type: 'state', state }))).toEqual({ type: 'state', state });
     for (const event of match.takeEvents()) expect(parseToGuest(wire({ type: 'event', event }))).toEqual({ type: 'event', event });
     expect(parseToHost(wire({ type: 'fire', shot: 1, target: null, zone: 'body' }))).not.toBeNull();
+    expect(parseToHost(wire({ type: 'gun', gun: 'smg' }))).toEqual({ type: 'gun', gun: 'smg' });
   });
 
   it('ข้อความผิดรูปแบบถูกทิ้ง', () => {
     for (const bad of [
       null, 'x', [], {}, { type: 'nope' },
       { type: 'fire', shot: 1, target: '1', zone: 'body' }, { type: 'fire', shot: 1, target: 1, zone: 'leg' }, { type: 'fire', shot: 1, target: -1, zone: 'head' }, { type: 'fire', target: 1, zone: 'head' },
-      { type: 'ready', phase: 'x' }, { type: 'compass', works: 1 }, { type: 'claim', shot: 1, target: null, zone: 'head' }, { type: 'hello', version: 1, token: '', name: 'a' }, { type: 'hello', version: 1, token: 't', name: 'ก'.repeat(500) },
+      { type: 'ready', phase: 'x' }, { type: 'gun', gun: 'bazooka' }, { type: 'gun', gun: 'toString' }, { type: 'compass', works: 1 }, { type: 'claim', shot: 1, target: null, zone: 'head' }, { type: 'hello', version: 1, token: '', name: 'a' }, { type: 'hello', version: 1, token: 't', name: 'ก'.repeat(500) },
     ]) expect(parseToHost(bad)).toBeNull();
     const state = room(2).match.snapshot(0);
     for (const bad of [
-      { ...state, phase: 'x' }, { ...state, players: [{}] }, { ...state, players: Array(9).fill(state.players[0]) }, { ...state, startsInMs: 1e9 }, { ...state, winner: 'me' },
+      { ...state, phase: 'x' }, { ...state, players: [{}] }, { ...state, players: Array(9).fill(state.players[0]) }, { ...state, startsInMs: 1e9 }, { ...state, winner: 'me' }, { ...state, players: [{ ...state.players[0], gun: 'x' }] },
     ]) expect(parseToGuest({ type: 'state', state: bad })).toBeNull();
     expect(parseToGuest({ type: 'event', event: { type: 'rejected', by: 1, ammo: 999 } })).toBeNull();
   });

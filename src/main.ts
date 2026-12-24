@@ -5,6 +5,7 @@ import { DroneBooth } from './drone-booth';
 import { DroneView } from './drone/view';
 import { Sound } from './fx/audio';
 import { Game } from './game';
+import { GUNS, type GunId, type GunSpec } from './core/guns';
 import { GunView } from './gun/view';
 import { cleanCode } from './core/room-code';
 import type { Room } from './net/room';
@@ -32,7 +33,7 @@ installNetworkGuard();
 const app = document.querySelector<HTMLElement>('#app')!;
 const params = new URLSearchParams(location.search);
 const sound = new Sound();
-const gun = GunView.create();
+const gun = GunView.create(settings.gun, settings.skin);
 /** สร้างตอนเข้าโหมดโดรนครั้งแรก */
 let drones: DroneView | null = null;
 /** ภาพห้องโชว์ ใช้เป็นพื้นหลังเมนู */
@@ -45,7 +46,6 @@ let wakeLock: WakeLockSentinel | null = null;
 
 if (params.get('debug') === '1') settings.debug = true;
 sound.setMuted(!settings.sound);
-gun?.setSkin(settings.skin);
 
 function show(el: HTMLElement): void {
   gun?.unmount();
@@ -100,7 +100,7 @@ async function goPasses(): Promise<void> {
     retryDetector: () => void watchDetector(),
     testSound: () => {
       sound.unlock();
-      sound.fire();
+      sound.fire(settings.gun);
     },
     // เปิดจากลิงก์ที่เพื่อนส่งมา ไปหน้าเข้าห้องเลย
     next: () => (invited ? rooms.enter(invited) : goHome()),
@@ -170,7 +170,7 @@ let invited = cleanCode(params.get('room') ?? '');
 
 const rooms = new RoomFlow(gun, {
   show,
-  openGame: async (room, body, retry, leave) => (await openSession((hud, overlay, say) => openRoom(room, body, hud, overlay, say), CAMERA_BOOTH_HELP, retry, leave)) as RoomBooth | null,
+  openGame: async (room, body, retry, leave) => (await openSession((hud, overlay, say, spec) => openRoom(room, body, hud, overlay, say, spec), CAMERA_BOOTH_HELP, retry, leave, null, myGun(room))) as RoomBooth | null,
   closeGame: endSession,
   keepAwake: () => void keepAwake(),
   askSensors: () => askMotionPermission().then(() => hasCompass()),
@@ -184,11 +184,15 @@ const rooms = new RoomFlow(gun, {
 function applySettings(): void {
   sound.setMuted(!settings.sound);
   session?.game.setDebug(settings.debug);
+  session?.camera.applyChoice();
 }
 
 // ---- เกม ----
 
-type OpenBooth = (hud: Hud, overlay: Overlay, say: (text: string) => void) => Promise<Booth>;
+type OpenBooth = (hud: Hud, overlay: Overlay, say: (text: string) => void, gun: GunSpec) => Promise<Booth>;
+
+/** ปืนที่เจ้าของห้องรับรู้ ใช้ตามนั้น กระสุนและดาเมจจะได้ตรงกัน */
+const myGun = (room: Room): GunId => room.state.players.find((p) => p.id === room.me)?.gun ?? settings.gun;
 
 const CAMERA_BOOTH_HELP: [string, string] = [
   'โหลดตัวตรวจจับคนไม่สำเร็จ',
@@ -217,11 +221,12 @@ async function openSession(
   retry: () => void,
   leave: () => void,
   motion: Promise<unknown> | null = null,
+  gunId: GunId = settings.gun,
 ): Promise<Booth | null> {
   endSession();
   // วิดีโอต้องอยู่ในหน้าเว็บก่อนสั่งเล่น ไม่อย่างนั้นเบราว์เซอร์อาจยกเลิก หน้าโหลดจึงซ้อนทับเกมไว้
   const loading = loadingScreen();
-  const hud = new Hud(gun);
+  const hud = new Hud(gun, GUNS[gunId]);
   show(hud.root);
   app.append(loading.el);
   if (motion) {
@@ -243,7 +248,7 @@ async function openSession(
   const overlay = new Overlay(hud.canvas);
   let booth: Booth;
   try {
-    booth = await openBooth(hud, overlay, loading.say);
+    booth = await openBooth(hud, overlay, loading.say, GUNS[gunId]);
   } catch (error) {
     console.error(error);
     camera.stop();
@@ -256,10 +261,11 @@ async function openSession(
     return null;
   }
 
-  const game = new Game(hud, overlay, booth, sound, pauseGame, () => camera.lower());
-  if (booth instanceof RoomBooth) booth.attach(game);
+  const game = new Game(gunId, hud, overlay, booth, sound, pauseGame, () => camera.lower());
+  booth.attach?.(game);
   session = { game, booth, camera, hud, leave, paused: false, menu: null, unlockZoom: lockZoom(hud.root) };
   camera.onLost = () => cameraLost(retry, leave);
+  gun?.setGun(gunId);
   hud.mountGun();
   loading.el.remove();
   game.setDebug(settings.debug);
@@ -268,22 +274,22 @@ async function openSession(
   return booth;
 }
 
-async function openRoom(room: Room, body: BodySense, hud: Hud, overlay: Overlay, say: (text: string) => void): Promise<Booth> {
+async function openRoom(room: Room, body: BodySense, hud: Hud, overlay: Overlay, say: (text: string) => void, spec: GunSpec): Promise<Booth> {
   say('กำลังเตรียมตัวตรวจจับคน');
-  return new RoomBooth(hud, overlay, await loadDetector(), room, body, sound);
+  return new RoomBooth(hud, overlay, await loadDetector(), room, body, sound, spec);
 }
 
-async function openPeople(hud: Hud, overlay: Overlay, say: (text: string) => void): Promise<Booth> {
+async function openPeople(hud: Hud, overlay: Overlay, say: (text: string) => void, spec: GunSpec): Promise<Booth> {
   say('กำลังเตรียมตัวตรวจจับคน');
-  return new PeopleBooth(hud.video, overlay, await loadDetector(), new BodySense());
+  return new PeopleBooth(hud.video, overlay, await loadDetector(), new BodySense(), spec);
 }
 
-async function openDrones(hud: Hud, overlay: Overlay, say: (text: string) => void): Promise<Booth> {
+async function openDrones(hud: Hud, overlay: Overlay, say: (text: string) => void, spec: GunSpec): Promise<Booth> {
   say('กำลังปล่อยโดรน');
   drones ??= DroneView.create();
   if (!drones) throw new Error('ไม่มี WebGL');
   await drones.warmUp();
-  return new DroneBooth(hud, overlay, drones);
+  return new DroneBooth(hud, overlay, drones, spec);
 }
 
 function pauseGame(): void {

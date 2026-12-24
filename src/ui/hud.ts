@@ -1,4 +1,6 @@
 import { CONFIG } from '../config';
+import type { GunSpec } from '../core/guns';
+import type { ReloadCue } from '../gun/model';
 import type { GunView } from '../gun/view';
 import { ammoRing, crosshair, ICONS, ringDash, rotateIcon } from './art';
 
@@ -17,6 +19,9 @@ export interface SquadMate {
   hp: number;
   online: boolean;
 }
+
+/** เสียงรีโหลดเมื่อเครื่องแสดงปืน 3D ไม่ได้ (สัดส่วนของเวลารีโหลด) */
+const PLAIN_CUES: readonly (readonly [at: number, cue: ReloadCue])[] = [[0.15, 'out'], [0.55, 'in'], [0.75, 'rack'], [0.82, 'charge']];
 
 /** ปุ่ม ตัวเลข และปืนบนจอ ไม่มีกติกาเกมอยู่ในนี้ */
 export class Hud {
@@ -51,7 +56,10 @@ export class Hud {
   private shownBanner = '';
   private shownSquad = '';
 
-  constructor(private readonly gun: GunView | null) {
+  constructor(
+    private readonly gun: GunView | null,
+    private readonly spec: GunSpec,
+  ) {
     this.root = document.createElement('main');
     this.root.className = 'game';
     this.root.innerHTML = `
@@ -73,18 +81,18 @@ export class Hud {
       <p class="score" hidden><strong></strong><span></span></p>
       <div class="ammo" role="img">
         <span class="ammo-count">${ICONS.bolt}<strong></strong></span>
-        <div class="rounds">${'<i></i>'.repeat(CONFIG.weapon.magazine)}</div>
+        <div class="rounds">${'<i></i>'.repeat(spec.magazine)}</div>
       </div>
       <button class="side-button reload" data-id="reload" type="button">${ICONS.reload}<span>รีโหลด</span></button>
       <button class="side-button aim" data-id="aim" type="button" aria-pressed="false">${ICONS.scope}<span>เล็ง</span></button>
-      <button class="fire" data-id="fire" type="button">${ammoRing(CONFIG.weapon.magazine)}<span class="fire-core">ยิง</span></button>
+      <button class="fire" data-id="fire" type="button">${ammoRing(spec.magazine)}<span class="fire-core">ยิง</span></button>
       <div class="rotate">${rotateIcon}<p>หมุนเครื่องเป็นแนวนอนเพื่อเล่น</p></div>`;
 
     const get = <T extends Element>(selector: string) => this.root.querySelector<T>(selector)!;
     this.stage = get('.stage');
     this.stage.style.inset = `${-CONFIG.fx.stageBleed}px`;
     this.root.style.setProperty('--aim-ms', `${CONFIG.aim.transitionMs}ms`);
-    this.root.style.setProperty('--cooldown', `${CONFIG.weapon.cooldownMs}ms`);
+    this.root.classList.toggle('many-rounds', spec.magazine > 20);
     this.video = get('video');
     this.canvas = get('.stage canvas');
     this.fireButton = get('[data-id=fire]');
@@ -177,14 +185,14 @@ export class Hud {
   }
 
   update(s: HudState): void {
-    const lit = s.reloading ? Math.floor(s.reloadProgress * CONFIG.weapon.magazine) : s.ammo;
+    const lit = s.reloading ? Math.floor(s.reloadProgress * this.spec.magazine) : s.ammo;
+    this.gun?.setCharge(s.ammo);
     if (lit !== this.shownLit) {
       this.shownLit = lit;
       this.ammoText.textContent = String(lit);
-      this.ammoEl.setAttribute('aria-label', `กระสุน ${lit} จาก ${CONFIG.weapon.magazine}`);
+      this.ammoEl.setAttribute('aria-label', `กระสุน ${lit} จาก ${this.spec.magazine}`);
       this.rounds.forEach((el, i) => el.classList.toggle('lit', i < lit));
       this.ring.style.strokeDasharray = ringDash(lit, this.rounds.length);
-      this.gun?.setCharge(lit);
     }
     this.root.classList.toggle('is-reloading', s.reloading);
     this.root.classList.toggle('is-empty', !s.reloading && s.ammo === 0);
@@ -212,9 +220,14 @@ export class Hud {
       { duration },
     );
     this.stage.animate(
-      [{ transform: 'none' }, { transform: `translateY(${CONFIG.fx.kickPx}px)`, offset: 0.2 }, { transform: 'none' }],
+      [{ transform: 'none' }, { transform: `translateY(${Math.min(CONFIG.fx.stageBleed, CONFIG.fx.kickPx * this.spec.kick)}px)`, offset: 0.2 }, { transform: 'none' }],
       { duration },
     );
+  }
+
+  /** เล่นท่ารีโหลด คืนเวลาของเสียงแต่ละจังหวะ */
+  reload(ms: number, missing: number): [delayMs: number, cue: ReloadCue][] {
+    return this.gun?.reload(ms, missing) ?? PLAIN_CUES.map(([at, cue]) => [at * ms, cue]);
   }
 
   /** กากบาทแวบเดียวกลางเป้าเมื่อยิงโดน */

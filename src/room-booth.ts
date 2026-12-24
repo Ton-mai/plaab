@@ -1,17 +1,18 @@
 import type { Booth, ShotOutcome } from './booth';
 import { CONFIG } from './config';
 import type { Rect } from './core/geometry';
+import type { GunSpec } from './core/guns';
 import type { MatchEvent, Phase, PlayerView } from './core/match';
 import { focalLength } from './core/orientation';
 import type { Sense } from './core/recognizer';
-import type { Zone } from './core/shooting';
+import type { ShotResult, Zone } from './core/shooting';
 import { Spotter } from './core/spotter';
 import type { Track } from './core/tracker';
 import type { Sound } from './fx/audio';
 import { vibrate } from './fx/haptics';
 import type { Game } from './game';
 import type { Room } from './net/room';
-import { describeShot, PeopleWatcher, type Person } from './people-watcher';
+import { describeShot, isMiss, PeopleWatcher, SecondLook, type Person } from './people-watcher';
 import type { Hud } from './ui/hud';
 import type { Overlay } from './ui/overlay';
 import { SEATS } from './ui/pictures';
@@ -26,6 +27,8 @@ export class RoomBooth implements Booth {
   private readonly watcher: PeopleWatcher;
   private readonly rivals: readonly number[];
   private readonly spotter: Spotter;
+  /** นัดที่ยังไม่เห็นใครตรงเป้า */
+  private readonly late: SecondLook;
   /** นัดที่ยิงแล้วแต่ยังไม่รู้ว่าโดนใคร รอหลักฐานอยู่ */
   private waiting: { shot: number; trackId: number; zone: Zone; until: number }[] = [];
   private shots = 0;
@@ -41,15 +44,18 @@ export class RoomBooth implements Booth {
     private readonly room: Room,
     private readonly body: BodySense,
     private readonly sound: Sound,
+    gun: GunSpec,
   ) {
     this.rivals = room.state.players.filter((p) => p.id !== room.me).map((p) => p.id);
     this.spotter = new Spotter(this.rivals, body.shifts);
     this.watcher = new PeopleWatcher(hud.video, view, detector, {
+      gun,
       personOf: (track, now) => this.personOf(track.id, now),
       onDetect: (tracks, capturedAt, region) => this.look(tracks, capturedAt, region),
       onForget: (ids) => this.spotter.forget(ids),
       gazeAt: (time) => this.body.heading.gaze(time),
     });
+    this.late = new SecondLook(this.watcher);
   }
 
   /** ใช้แสดงผลที่เจ้าของห้องตัดสินกลับมา */
@@ -91,6 +97,7 @@ export class RoomBooth implements Booth {
     this.watcher.update(now, delta, zoom, aiming);
     this.guide(now);
     this.tellSense(now);
+    this.late.update(now);
     this.settleShots(now);
   }
 
@@ -185,13 +192,18 @@ export class RoomBooth implements Booth {
       return { text: '', tone: 'plain', log };
     }
     this.room.fire(shot, null, 'body');
-    if (result.reason === 'unsure' && result.zone) {
+    if (isMiss(result)) this.late.add(now, (later) => this.settle(shot, later));
+    else this.settle(shot, result);
+    return { text: '', tone: 'plain', log };
+  }
+
+  /** นัดที่บอกเจ้าของห้องไปแล้วว่ายังไม่รู้ผล */
+  private settle(shot: number, result: ShotResult): void {
+    if (result.hit) this.room.claim(shot, result.targetId, result.zone);
+    else if (result.reason === 'unsure' && result.zone) {
       // ยังไม่รู้ว่าใคร ดูต่ออีกครู่เดียว หลักฐานหลังยิงก็ใช้ได้
-      this.waiting.push({ shot, trackId: -result.targetId!, zone: result.zone, until: now + CONFIG.room.claimWaitMs });
-      return { text: '', tone: 'plain', log };
-    }
-    const text = result.reason === 'already-out' ? `${this.player(result.targetId ?? 0)?.name ?? 'คนนี้'} ออกแล้ว` : 'พลาด';
-    return { text, tone: 'plain', log };
+      this.waiting.push({ shot, trackId: -result.targetId!, zone: result.zone, until: performance.now() + CONFIG.room.claimWaitMs });
+    } else this.hud.say(result.reason === 'already-out' ? `${this.player(result.targetId ?? 0)?.name ?? 'คนนี้'} ออกแล้ว` : 'พลาด');
   }
 
   /** นัดที่ค้างอยู่: รู้ตัวแล้วแจ้งเจ้าของห้อง หมดเวลาก็ไม่ลดเลือดใคร */

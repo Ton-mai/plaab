@@ -36,7 +36,8 @@ export class Scanner {
     if (turn === 0) return view;
     const focus = this.focus(people, view);
     if (focus && (turn === 1 || onTarget || slow)) return focus;
-    return onTarget || slow ? view : this.centre(view);
+    // คนเต็มห้องจนส่องรวมไม่ได้ ยังต้องส่องกลางจอ คนที่เล็งอยู่อาจตัวเล็กอยู่ข้างหลัง
+    return slow || (onTarget && people.length < 2) ? view : this.centre(view);
   }
 
   /** กรอบที่ครอบทุกคนที่รู้จัก null ถ้ากว้างจนดูทั้งภาพดีกว่า */

@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../src/config';
 import { coverTransform, videoRectToView } from '../src/core/geometry';
 import { buildHitbox } from '../src/core/hitbox';
+import { GUNS, type GunSpec } from '../src/core/guns';
 import { evaluateShot, type ShotTarget } from '../src/core/shooting';
 import { rect, standingPose, target } from './helpers';
 
-const shoot = (x: number, y: number, targets: ShotTarget[], detectorReady = true) =>
-  evaluateShot({ aim: { x, y }, targets, detectorReady, maxAgeMs: 500 });
+const shoot = (x: number, y: number, targets: ShotTarget[], detectorReady = true, gun: GunSpec = GUNS.laser) =>
+  evaluateShot({ aim: { x, y }, gun, targets, detectorReady, maxAgeMs: 500 });
 
 describe('evaluateShot', () => {
   it('โดนลำตัว', () => {
-    expect(shoot(100, 100, [target()])).toEqual({ hit: true, targetId: 1, zone: 'body', damage: CONFIG.damage.body });
+    expect(shoot(100, 100, [target()])).toEqual({ hit: true, targetId: 1, zone: 'body', damage: GUNS.laser.body });
   });
 
   it('โดนหัวแรงกว่า', () => {
-    expect(shoot(100, 10, [target()])).toEqual({ hit: true, targetId: 1, zone: 'head', damage: CONFIG.damage.head });
+    expect(shoot(100, 10, [target()])).toEqual({ hit: true, targetId: 1, zone: 'head', damage: GUNS.laser.head });
   });
 
   it('กรอบหัวกับลำตัวซ้อนกัน นับเป็นหัว', () => {
@@ -22,19 +22,38 @@ describe('evaluateShot', () => {
   });
 
   it('นอกกรอบ บอกระยะที่พลาด', () => {
-    expect(shoot(150, 100, [target()])).toEqual({ hit: false, reason: 'outside', targetId: 1, distance: 20 });
+    expect(shoot(190, 100, [target()])).toEqual({ hit: false, reason: 'outside', targetId: 1, distance: 60 });
   });
 
-  it('เฉียดนิดเดียวนับว่าโดนตัว แต่คนที่เป้าทับตรง ๆ มาก่อนเสมอ', () => {
+  it('เฉียดนับว่าโดนตัว แต่คนที่เป้าทับตรง ๆ มาก่อนเสมอ', () => {
     expect(shoot(140, 100, [target()])).toMatchObject({ hit: true, zone: 'body' });
     const beside = target({ id: 2, size: 50, body: rect(135, 25, 60, 200), head: null });
     expect(shoot(138, 100, [target({ size: 300 }), beside])).toMatchObject({ targetId: 2 });
   });
 
-  it('เป้าอยู่ตรงช่องว่างระหว่างสองคน ไม่ลงใครเลย', () => {
+  it('ลูกซองกระจายกว้างกว่า แต่ยังไม่โดนเมื่อห่างเกินไป', () => {
+    expect(shoot(195, 100, [target()], true, GUNS.shotgun)).toMatchObject({ hit: true, zone: 'body', damage: GUNS.shotgun.body });
+    expect(shoot(230, 100, [target()], true, GUNS.shotgun)).toMatchObject({ hit: false, reason: 'outside' });
+  });
+
+  it('เป้าอยู่ระหว่างสองคน ลงคนที่ใกล้เป้ากว่า', () => {
     const other = target({ id: 2, head: null, body: rect(160, 25, 60, 200) });
-    expect(shoot(140, 100, [target(), other])).toMatchObject({ hit: false, reason: 'outside' });
-    expect(shoot(140, 100, [target(), { ...other, body: rect(300, 25, 60, 200) }])).toMatchObject({ hit: true, targetId: 1 });
+    expect(shoot(140, 100, [target(), other])).toMatchObject({ hit: true, targetId: 1 });
+    expect(shoot(152, 100, [target(), other])).toMatchObject({ hit: true, targetId: 2 });
+  });
+
+  it('คนไกลตัวเล็กมาก มีระยะเฉียดขั้นต่ำ', () => {
+    const tiny = target({ size: 10, head: null, body: rect(95, 90, 10, 20) });
+    const at = (minReach: number) => evaluateShot({ aim: { x: 120, y: 100 }, gun: GUNS.rifle, targets: [tiny], detectorReady: true, minReach });
+    expect(at(0).hit).toBe(false);
+    expect(at(20).hit).toBe(true);
+  });
+
+  it('เพื่อนโผล่มานิดเดียวข้างหลังคนนอก ลงเพื่อน แต่ผู้เล่นที่ยืนบังอยู่ยังบัง', () => {
+    const blocker = target({ id: -9, size: 200, unsure: true });
+    const friend = target({ id: 2, size: 80, body: null, head: rect(135, 80, 20, 20) });
+    expect(shoot(125, 100, [blocker, friend])).toMatchObject({ hit: true, targetId: 2, zone: 'body' });
+    expect(shoot(125, 100, [{ ...blocker, id: 3, unsure: false }, friend])).toMatchObject({ hit: true, targetId: 3 });
   });
 
   it('เฉียดคนที่ยังไม่รู้ว่าเป็นใคร ยังคงไม่ลดเลือดใคร', () => {
@@ -69,7 +88,7 @@ describe('evaluateShot', () => {
   });
 
   it('คนที่มีแต่กรอบลำตัว', () => {
-    expect(shoot(100, 5, [target({ head: null })])).toMatchObject({ hit: false, reason: 'outside' });
+    expect(shoot(100, -30, [target({ head: null })])).toMatchObject({ hit: false, reason: 'outside' });
   });
 
   it('ครบเส้นทาง: จุดร่างกายในวิดีโอ ไปกรอบบนจอที่ถูกครอป ไปผลยิง', () => {

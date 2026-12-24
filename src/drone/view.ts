@@ -105,7 +105,7 @@ export class DroneView {
     const flash = Math.max(0, 1 - drone.sinceHitMs / 160);
     root.position.z -= falling ? 0 : flash * 0.08;
     model.spin(now * (falling ? 0.012 : 0.034));
-    const weak = drone.hp <= CONFIG.damage.body;
+    const weak = drone.hp <= CONFIG.drones.hp * 0.45;
     // ใกล้ตกแล้วแก้วตากะพริบ
     const blink = weak && !this.reducedMotion.matches ? 0.65 + 0.35 * Math.sin(now / 70) : 1;
     model.setGlow(flash, falling ? 0.2 : blink);

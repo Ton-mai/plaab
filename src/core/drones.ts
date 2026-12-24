@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import type { GunSpec } from './guns';
 
 /** พิกัดห้อง หน่วยเมตร ผู้เล่นอยู่ที่ (0,0,0)  +x ขวา  +y บน  -z ข้างหน้าตอนเริ่ม */
 export interface Vec3 {
@@ -106,11 +107,11 @@ export class DroneField {
   }
 
   /** ยิงจากตัวผู้เล่นไปตามเวกเตอร์หนึ่งหน่วย โดนลำที่ใกล้ผู้เล่นที่สุดในแนวยิง */
-  shoot(direction: Vec3): DroneShot {
+  shoot(direction: Vec3, gun: Pick<GunSpec, 'body' | 'head'>): DroneShot {
     const found = this.find(direction);
     if (!found) return { hit: false, offBy: this.offBy(direction) };
     const { drone, zone } = found;
-    const damage = zone === 'head' ? CONFIG.damage.head : CONFIG.damage.body;
+    const damage = gun[zone];
     drone.hp = Math.max(0, drone.hp - damage);
     drone.sinceHitMs = 0;
     if (drone.hp === 0) {

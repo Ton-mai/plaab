@@ -147,7 +147,7 @@ dialog.sheet {
 }
 dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 
-.switches label {
+.switches > label {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -155,8 +155,8 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   min-height: 50px;
   font-weight: 500;
 }
-.switches label + label { border-top: 1px solid var(--line); }
-.switches input {
+.switches > label + label { border-top: 1px solid var(--line); }
+.switches > label input {
   appearance: none;
   flex: none;
   width: 58px;
@@ -165,7 +165,25 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   background: linear-gradient(90deg, #0000 4px, #fff 0 26px, #0000 0) 0 4px / 58px 24px no-repeat, #8b949c;
   transition: background-position 120ms;
 }
-.switches input:checked { background-color: var(--accent); background-position: 28px 4px; }
+.switches > label input:checked { background-color: var(--accent); background-position: 28px 4px; }
+.choice { min-width: 0; padding: 10px 0 0; border: 0; border-top: 1px solid var(--line); }
+.choice legend { float: left; width: 100%; font-weight: 500; }
+.choice > div { clear: both; display: flex; gap: 6px; padding-top: 6px; }
+.choice label { position: relative; flex: 1; }
+.choice input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.choice span {
+  --cut: 8px;
+  display: grid;
+  place-items: center;
+  height: 44px;
+  font-weight: 600;
+  white-space: nowrap;
+  clip-path: var(--chamfer);
+  background: #d9dee2;
+}
+.choice input:checked + span { color: #fff; background: linear-gradient(var(--accent), var(--accent)) 0 100% / 100% 4px no-repeat, linear-gradient(#343a40, var(--ink)); }
+.choice input:focus-visible + span { box-shadow: inset 0 0 0 3px var(--accent); }
+.choice p { padding-top: 6px; font-size: 0.86rem; line-height: 1.4; color: var(--sub); }
 .help { padding-left: 1.4em; display: grid; gap: 6px; }
 .help .icon { vertical-align: -6px; }
 
@@ -190,7 +208,7 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 }
 .screen-home::before { background: linear-gradient(90deg, #eef1f3d9 4%, #eef1f300 38%); }
 .splash-text,
-.stats,
+.gun-info,
 .topbar,
 .bottombar { z-index: 2; }
 
@@ -292,26 +310,39 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 .gun-showcase { cursor: grab; touch-action: pan-y; }
 .gun-hand,
 .gun-splash { pointer-events: none; }
-.stats {
-  position: relative;
-  align-self: center;
-  justify-self: start;
-  display: grid;
-  grid-template-columns: auto auto;
-  gap: 6px;
-  margin-block: 8px;
-  pointer-events: none;
-}
+.gun-info { position: relative; align-self: center; justify-self: start; display: grid; gap: 2px; margin-block: 4px; pointer-events: none; }
+.gun-info h1 { font-size: 2rem; font-weight: 700; line-height: 1.3; }
+.stats { display: grid; grid-template-columns: repeat(2, auto) 1fr; justify-content: start; gap: 5px; }
 .stats div {
-  --cut: 8px;
-  min-width: 92px;
-  padding: 5px 14px 6px;
+  --cut: 7px;
+  min-width: 80px;
+  padding: 3px 12px 4px;
   clip-path: var(--chamfer);
   background: linear-gradient(var(--accent), var(--accent)) 100% 0 / 14px 3px no-repeat, #ffffffe0;
 }
-.stats dt { font-size: 0.86rem; line-height: 1.4; color: var(--sub); }
-.stats dd { margin: 0; font-size: 1.45rem; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
-.stats small { margin-left: 4px; font-size: 0.86rem; font-weight: 500; }
+.stats div:nth-child(n + 4) { grid-row: 2; }
+.stats dt { font-size: 0.82rem; line-height: 1.35; color: var(--sub); }
+.stats dd { margin: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.15; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats small { margin-left: 4px; font-size: 0.82rem; font-weight: 500; }
+
+/* แถบเลือกปืน */
+.guns { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; min-width: 0; padding: 0; border: 0; }
+.guns legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.guns label { position: relative; min-width: 0; }
+.guns input { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.gun-card {
+  --cut: 9px;
+  display: grid;
+  justify-items: center;
+  padding: 5px 4px 4px;
+  clip-path: var(--chamfer);
+  background: linear-gradient(#ffffffeb, #e6eaedeb);
+}
+.gun-card img { display: block; width: 100%; height: 38px; object-fit: contain; }
+.gun-card b { font-size: 0.86rem; font-weight: 600; line-height: 1.35; white-space: nowrap; }
+.guns input:checked + .gun-card { background: linear-gradient(var(--accent), var(--accent)) 0 100% / 100% 4px no-repeat, #fff; }
+.guns input:checked + .gun-card b { color: #c93a03; font-weight: 700; }
+.guns input:focus-visible + .gun-card { box-shadow: inset 0 0 0 3px var(--ink); }
 /* ปืนกินพื้นที่ทั้งจอ แถบบนและล่างต้องอยู่เหนือเพื่อให้กดปุ่มได้ */
 .topbar,
 .bottombar {
@@ -325,12 +356,12 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 .bottombar > * { pointer-events: auto; }
 .topbar .logo { height: 50px; }
 .topbar nav { display: flex; gap: 10px; }
-.bottombar { grid-row: 3; align-items: flex-end; }
-.skins { display: flex; align-items: center; gap: 6px; border: 0; padding: 0; }
-.skins legend { float: left; margin-right: 8px; font-weight: 600; color: #39424a; }
-.skins label { position: relative; width: 48px; height: 48px; padding: 7px; cursor: pointer; }
+.bottombar { grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px 16px; }
+.bottombar .guns { grid-row: 1 / 3; }
+.skins { display: flex; justify-content: space-between; border: 0; padding: 0; min-width: 0; }
+.skins legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.skins label { position: relative; width: 50px; height: 44px; padding: 6px 2px; cursor: pointer; }
 .skins input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
-.skins label { width: 62px; padding: 7px 4px; }
 .skins i {
   --cut: 8px;
   display: block;
@@ -339,7 +370,7 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   background: linear-gradient(107deg, var(--shell) 56%, var(--frame) 56.5% 80%, var(--glow) 80.5%) center / calc(100% - 4px) calc(100% - 4px) no-repeat, #8b949c;
 }
 .skins input:checked + i { background-color: var(--ink); }
-.skins label:has(:checked)::after { content: ''; position: absolute; left: 12px; right: 12px; bottom: 0; height: 4px; background: var(--accent); }
+.skins label:has(:checked)::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: 0; height: 4px; background: var(--accent); }
 .skins input:focus-visible + i { background-color: var(--accent); }
 
 /* ---- เลือกโหมด ---- */
@@ -485,7 +516,9 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   background: repeating-linear-gradient(107deg, #0000 0 26px, #ffffff66 26px 27.5px), linear-gradient(#98a1a9, #dde2e6);
 }
 .seat-picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 12%; }
+.seat-gun { position: absolute; right: 6px; bottom: 50px; width: 62%; height: auto; filter: drop-shadow(0 0 1.5px #fff) drop-shadow(0 0 3px #ffffffc0); }
 .seat strong {
+  position: relative;
   overflow: hidden;
   padding: 6px 14px 0;
   font-size: 1.12rem;
@@ -520,14 +553,22 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 }
 .seat.empty .icon { width: 34px; height: 34px; }
 .lobby-foot {
-  --cut: 14px;
   display: grid;
-  gap: 2px;
-  padding: 8px 18px 8px;
-  clip-path: var(--chamfer);
-  background: linear-gradient(#ffffff, #f1f3f5);
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 27%);
+  align-items: stretch;
+  gap: 10px;
 }
-.lobby-status { font-weight: 500; line-height: 1.4; }
+.lobby-status {
+  --cut: 10px;
+  display: grid;
+  align-items: center;
+  padding: 4px 16px;
+  font-size: 0.95rem;
+  font-weight: 500;
+  line-height: 1.35;
+  clip-path: var(--chamfer);
+  background: linear-gradient(var(--accent), var(--accent)) 100% 0 / 18px 3px no-repeat, linear-gradient(#ffffff, #f1f3f5);
+}
 
 /* ---- โหลด ---- */
 
@@ -763,6 +804,8 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 .is-empty .ammo-count .icon { color: #fff; }
 .rounds { display: flex; align-items: center; gap: 2.5px; padding: 0 20px 0 6px; }
 .rounds i { width: 4.5px; height: 22px; background: #c4cad0; transform: skewX(-17deg); }
+.many-rounds .rounds { gap: 2px; padding-right: 16px; }
+.many-rounds .rounds i { width: 2.6px; }
 .rounds i.lit { background: linear-gradient(#ff7a40, var(--accent)); }
 .score {
   --cut: 7px;
@@ -857,14 +900,15 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   .topbar .logo { flex: 0 1 190px; min-width: 0; height: auto; }
   .topbar nav { flex: none; }
   .screen-safety .agree { width: 100%; }
-  .stats { grid-template-columns: repeat(4, auto); justify-self: stretch; align-self: end; }
-  .stats div { min-width: 0; padding-inline: 10px; }
-  .stats dt { font-size: 0.8rem; }
-  .bottombar { flex-direction: column; align-items: stretch; gap: 14px; }
+  .gun-info { align-self: end; }
+  .bottombar { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .bottombar .guns { grid-row: auto; }
+  .guns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .modes { grid-template-columns: minmax(0, 1fr); height: auto; }
   .entry-ways { grid-template-columns: 1fr; }
   .entry-ways > * + * { padding-left: 0; margin-left: 0; border-left: 0; border-top: 1px solid var(--line); }
   .screen-lobby { height: auto; }
+  .lobby-foot { grid-template-columns: minmax(0, 1fr); }
   .lobby-head { flex-wrap: wrap; }
   .lobby-head .main-button { width: 100%; }
   .seats { grid-template-columns: 1fr 1fr; max-height: none; }
@@ -914,6 +958,9 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   .screen-entry { gap: 6px; }
   .screen-lobby { gap: 6px; min-height: 320px; }
   .mode-text { padding-block: 7px 9px; }
+  .gun-info h1 { font-size: 1.5rem; }
+  .gun-card img { height: 32px; }
+  .main-button.big { min-height: 56px; }
   dialog .help { gap: 2px; }
 }
 

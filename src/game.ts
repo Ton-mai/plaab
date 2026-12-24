@@ -1,5 +1,6 @@
 import type { Booth, ShotOutcome } from './booth';
 import { CONFIG } from './config';
+import { GUNS, type GunId, type GunSpec } from './core/guns';
 import { Weapon } from './core/weapon';
 import type { Sound } from './fx/audio';
 import { vibrate } from './fx/haptics';
@@ -8,7 +9,8 @@ import { COLORS, type Overlay, type Popup } from './ui/overlay';
 
 /** ปืน ปุ่ม และลูปเกมที่ทุกโหมดใช้ร่วมกัน เป้าเป็นหน้าที่ของ Booth */
 export class Game {
-  private readonly weapon = new Weapon();
+  private readonly weapon: Weapon;
+  private readonly spec: GunSpec;
   private readonly listeners = new AbortController();
 
   private raf = 0;
@@ -20,12 +22,15 @@ export class Game {
   private beamUntil = 0;
   private debug = false;
   private aiming = false;
+  /** นิ้วยังกดปุ่มยิงอยู่ ปืนอัตโนมัติจะยิงต่อเอง */
+  private held = false;
   private zoom = 1;
   private lastDebugAt = 0;
   private slowFor = 0;
   private lastShot = 'ยังไม่ได้ยิง';
 
   constructor(
+    private readonly gun: GunId,
     private readonly hud: Hud,
     private readonly overlay: Overlay,
     private readonly booth: Booth,
@@ -34,9 +39,19 @@ export class Game {
     /** จอกระตุกต่อเนื่อง เรียกซ้ำได้ถ้ายังไม่หาย */
     private readonly onSlow: () => void = () => {},
   ) {
+    this.spec = GUNS[gun];
+    this.weapon = new Weapon(this.spec);
     const { signal } = this.listeners;
     // pointerdown ตอบสนองทันที ไม่ต้องรอยกนิ้วแบบ click
-    hud.fireButton.addEventListener('pointerdown', (e) => press(e, () => this.fire()), { signal });
+    hud.fireButton.addEventListener(
+      'pointerdown',
+      (e) =>
+        press(e, () => {
+          this.pull();
+          hud.fireButton.setPointerCapture(e.pointerId);
+        }),
+      { signal },
+    );
     hud.reloadButton.addEventListener('pointerdown', (e) => press(e, () => this.reload()), { signal });
     // กดค้างเพื่อเล็ง จับนิ้วไว้กับปุ่ม นิ้วเลื่อนออกนอกปุ่มก็ยังเล็งอยู่จนกว่าจะปล่อย
     hud.aimButton.addEventListener(
@@ -51,12 +66,20 @@ export class Game {
     );
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
       hud.aimButton.addEventListener(type, () => this.setAiming(false), { signal });
+      hud.fireButton.addEventListener(type, () => (this.held = false), { signal });
     }
     hud.pauseButton.addEventListener('click', onPause, { signal });
     hud.root.addEventListener('contextmenu', (e) => e.preventDefault(), { signal });
     window.addEventListener('keydown', (e) => this.onKey(e), { signal });
-    window.addEventListener('keyup', (e) => e.code === 'KeyQ' && this.setAiming(false), { signal });
-    window.addEventListener('blur', () => this.setAiming(false), { signal });
+    window.addEventListener(
+      'keyup',
+      (e) => {
+        if (e.code === 'KeyQ') this.setAiming(false);
+        else if (e.code === 'Space') this.held = false;
+      },
+      { signal },
+    );
+    window.addEventListener('blur', () => this.letGo(), { signal });
   }
 
   /** เริ่มหรือเล่นต่อหลังพัก */
@@ -70,7 +93,7 @@ export class Game {
 
   pause(): void {
     this.running = false;
-    this.setAiming(false);
+    this.letGo();
     cancelAnimationFrame(this.raf);
   }
 
@@ -85,6 +108,11 @@ export class Game {
     this.hud.debugPanel.hidden = !on;
   }
 
+  private letGo(): void {
+    this.held = false;
+    this.setAiming(false);
+  }
+
   private setAiming(on: boolean): void {
     if (on === this.aiming) return;
     this.aiming = on;
@@ -95,7 +123,7 @@ export class Game {
     if (e.repeat || !this.running) return;
     if (e.code === 'Space') {
       e.preventDefault();
-      this.fire();
+      this.pull();
     } else if (e.code === 'KeyR') this.reload();
     else if (e.code === 'KeyQ') this.setAiming(true);
     else if (e.code === 'Escape') this.onPause();
@@ -115,6 +143,7 @@ export class Game {
 
     this.updateZoom(delta);
     this.booth.update(now, delta, this.zoom, this.aiming);
+    if (this.held) this.fire();
     if (this.weapon.update(now)) {
       this.sound.reloadDone();
       vibrate('reloaded');
@@ -131,20 +160,27 @@ export class Game {
   }
 
   private updateZoom(delta: number): void {
-    const goal = this.aiming ? CONFIG.aim.zoom : 1;
+    const goal = this.aiming ? this.spec.zoom : 1;
     if (this.zoom === goal) return;
-    const step = ((CONFIG.aim.zoom - 1) * delta) / CONFIG.aim.transitionMs;
+    const step = ((this.spec.zoom - 1) * delta) / CONFIG.aim.transitionMs;
     this.zoom = goal > this.zoom ? Math.min(goal, this.zoom + step) : Math.max(goal, this.zoom - step);
     this.hud.setZoom(this.zoom);
   }
 
   // ---- ยิง ----
 
+  private pull(): void {
+    if (!this.running) return;
+    this.held = this.spec.auto;
+    this.fire();
+  }
+
   private fire(): void {
     if (!this.running) return;
     const now = performance.now();
     const hold = this.booth.hold?.(now);
     if (hold) {
+      this.held = false;
       this.hud.say(hold);
       return;
     }
@@ -153,6 +189,7 @@ export class Game {
       case 'reloading':
         return;
       case 'empty':
+        this.held = false;
         this.sound.empty();
         vibrate('empty');
         this.hud.say('กระสุนหมด แตะรีโหลด', 'bad');
@@ -164,7 +201,7 @@ export class Game {
     // ตัดสินก่อนเล่นแรงถีบ เพื่อให้ตรงกับสิ่งที่ผู้เล่นเห็นตอนกด
     const outcome = this.booth.shoot(now);
     this.lastShot = outcome.log;
-    this.sound.fire();
+    this.sound.fire(this.gun);
     this.beamUntil = now + CONFIG.fx.beamMs;
     this.hud.recoil();
     if (!outcome.damage) vibrate('fire');
@@ -182,7 +219,8 @@ export class Game {
     this.popups.push({
       text: `-${damage.amount}`,
       color: damage.zone === 'head' ? COLORS.accent : COLORS.white,
-      at: this.overlay.centre,
+      // เลื่อนตำแหน่งนิดหน่อย ยิงรัวแล้วตัวเลขไม่ทับกัน
+      at: { x: this.overlay.centre.x + Math.random() * 44 - 14, y: this.overlay.centre.y + Math.random() * 28 - 14 },
       bornAt: performance.now(),
     });
   }
@@ -193,8 +231,9 @@ export class Game {
   }
 
   private reload(): void {
+    const missing = this.spec.magazine - this.weapon.ammo;
     if (!this.running || !this.weapon.reload(performance.now())) return;
-    this.sound.reloadStart();
+    for (const [delay, cue] of this.hud.reload(this.spec.reloadMs, missing)) this.sound.cue(cue, delay);
     this.booth.reloaded?.();
   }
 
@@ -208,7 +247,9 @@ export class Game {
     if (this.debug) this.writeDebug(now);
 
     if (now < this.beamUntil) {
-      overlay.beam(hud.muzzle(), overlay.centre, (this.beamUntil - now) / CONFIG.fx.beamMs);
+      const left = (this.beamUntil - now) / CONFIG.fx.beamMs;
+      if (this.gun === 'laser') overlay.beam(hud.muzzle(), overlay.centre, left);
+      else overlay.tracer(hud.muzzle(), overlay.centre, 1 - left);
     }
     this.popups = this.popups.filter((p) => now - p.bornAt < CONFIG.fx.popupMs);
     for (const p of this.popups) overlay.popup(p, now);

@@ -1,5 +1,6 @@
 import type { DataConnection, Peer } from 'peerjs';
 import { CONFIG } from '../config';
+import type { GunId } from '../core/guns';
 import { Match, type JoinRefusal, type MatchEvent, type Phase, type Snapshot } from '../core/match';
 import { parseToGuest, parseToHost, PROTOCOL, type ToGuest, type ToHost } from '../core/messages';
 import { newRoomCode } from '../core/room-code';
@@ -40,6 +41,8 @@ export interface Room {
   listener: RoomListener | null;
   /** เครื่องนี้มีเซนเซอร์บอกทิศที่ใช้ได้ไหม */
   setCompass(works: boolean): void;
+  /** เลือกปืน ได้เฉพาะตอนอยู่ในห้องรอ */
+  setGun(gun: GunId): void;
   tellSense(sense: Sense): void;
   start(): void;
   fire(shot: number, target: number | null, zone: Zone): void;
@@ -128,6 +131,11 @@ class HostRoom implements Room {
     this.publish();
   }
 
+  setGun(gun: GunId): void {
+    this.match.setGun(this.me, gun);
+    this.publish();
+  }
+
   tellSense(sense: Sense): void {
     this.broadcast({ type: 'sense', id: this.me, sense });
   }
@@ -200,6 +208,9 @@ class HostRoom implements Room {
     switch (message.type) {
       case 'compass':
         this.match.setCompass(id, message.works);
+        break;
+      case 'gun':
+        this.match.setGun(id, message.gun);
         break;
       case 'sense':
         // ส่งต่อทันที ไม่ต้องส่งสถานะห้องตาม
@@ -319,6 +330,7 @@ class GuestRoom implements Room {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private over = false;
   private compass = false;
+  private gun: GunId | null = null;
 
   constructor(
     private readonly peer: Peer,
@@ -365,6 +377,7 @@ class GuestRoom implements Room {
           this.connected = true;
           this.beat();
           this.tell({ type: 'compass', works: this.compass });
+          if (this.gun) this.tell({ type: 'gun', gun: this.gun });
           this.receive(message);
           return finish();
         }
@@ -381,6 +394,11 @@ class GuestRoom implements Room {
   setCompass(works: boolean): void {
     this.compass = works;
     this.tell({ type: 'compass', works });
+  }
+
+  setGun(gun: GunId): void {
+    this.gun = gun;
+    this.tell({ type: 'gun', gun });
   }
 
   tellSense(sense: Sense): void {
