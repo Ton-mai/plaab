@@ -166,13 +166,6 @@ export class Hud {
     }
   }
 
-  /** เปลี่ยนคำบนปุ่มยิงตอนที่ปุ่มทำหน้าที่อื่น */
-  setFireLabel(text: string): void {
-    const label = this.fireButton.querySelector('.fire-core')!;
-    if (label.textContent !== text) label.textContent = text;
-    this.fireButton.classList.toggle('long', text.length > 4);
-  }
-
   /** จอแดงแวบเดียวเมื่อเราโดนยิง */
   hurt(): void {
     this.hurtEl.animate([{ opacity: 1 }, { opacity: 0 }], { duration: CONFIG.fx.hurtMs, easing: 'ease-in' });

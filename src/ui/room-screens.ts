@@ -180,5 +180,5 @@ function lobbyStatus(room: Room, problem: ReturnType<typeof startProblem>): [tex
       : [`เครื่องของ ${blind.map((p) => p.name).join(', ')} ปิดเซนเซอร์การเคลื่อนไหว ต้องเปิดทุกเครื่องจึงเริ่มได้`, 'bad'];
   }
   if (!room.isHost) return ['พร้อมแล้ว รอเจ้าของห้องเริ่มเกม', 'plain'];
-  return ['พร้อมเริ่ม กดแล้วเอาเครื่องมาชิดกันเพื่อตั้งทิศ', 'plain'];
+  return ['พร้อมเริ่ม กดแล้วหันกล้องหากัน', 'plain'];
 }

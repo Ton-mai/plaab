@@ -13,10 +13,14 @@ const SCREEN_AXIS = new Vector3(0, 0, 1);
  * @param screenAngle จอหมุนจากแนวตั้งปกติกี่องศา
  */
 export function cameraRotation(alpha: number, beta: number, gamma: number, screenAngle: number): Quaternion {
-  return new Quaternion()
-    .setFromEuler(new Euler(beta * RAD, alpha * RAD, -gamma * RAD, 'YXZ'))
+  return deviceRotation(alpha, beta, gamma)
     .multiply(LOOK_THROUGH_BACK)
     .multiply(new Quaternion().setFromAxisAngle(SCREEN_AXIS, -screenAngle * RAD));
+}
+
+/** การหมุนของตัวเครื่อง: -Z คือขอบบนของเครื่อง +Y คือหน้าจอ */
+export function deviceRotation(alpha: number, beta: number, gamma: number): Quaternion {
+  return new Quaternion().setFromEuler(new Euler(beta * RAD, alpha * RAD, -gamma * RAD, 'YXZ'));
 }
 
 /** เวกเตอร์หนึ่งหน่วยที่กลางจอชี้ไป */

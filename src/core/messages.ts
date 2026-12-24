@@ -4,7 +4,7 @@ import type { Sense } from './recognizer';
 import type { Zone } from './shooting';
 
 /** เปลี่ยนเมื่อข้อความเข้ากันไม่ได้กับเวอร์ชันก่อน */
-export const PROTOCOL = 4;
+export const PROTOCOL = 5;
 
 export type ToHost =
   | { type: 'hello'; version: number; token: string; name: string }
@@ -32,7 +32,7 @@ const isObject = (v: unknown): v is Loose => typeof v === 'object' && v !== null
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 1e6;
 const isText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
 const isZone = (v: unknown): v is Zone => v === 'head' || v === 'body';
-const isPhase = (v: unknown): v is Phase => v === 'lobby' || v === 'loading' || v === 'aligning' || v === 'countdown' || v === 'playing';
+const isPhase = (v: unknown): v is Phase => v === 'lobby' || v === 'loading' || v === 'countdown' || v === 'playing';
 const within = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && v >= min && v <= max;
 
 export function parseToHost(raw: unknown): ToHost | null {
@@ -108,13 +108,14 @@ function parseState(raw: unknown): Snapshot | null {
 function parseSense(raw: unknown): Sense | null {
   if (!isObject(raw) || !Array.isArray(raw.sees) || raw.sees.length > CONFIG.detector.numPoses || !within(raw.halfFov, 0, 1.6)) return null;
   if (raw.yaw !== null && !within(raw.yaw, -10, 10)) return null;
+  if ((raw.north !== null && !within(raw.north, -10, 10)) || !isCount(raw.zero)) return null;
   if (raw.walking !== null && !within(raw.walking, 0, 1)) return null;
   const sees: { bearing: number; range: number }[] = [];
   for (const s of raw.sees as unknown[]) {
     if (!isObject(s) || !within(s.bearing, -20, 20) || !within(s.range, 0.01, 1000)) return null;
     sees.push({ bearing: s.bearing, range: s.range });
   }
-  return { yaw: raw.yaw, halfFov: raw.halfFov, walking: raw.walking, sees };
+  return { yaw: raw.yaw, north: raw.north, zero: raw.zero, halfFov: raw.halfFov, walking: raw.walking, sees };
 }
 
 function parseEvent(raw: unknown): MatchEvent | null {

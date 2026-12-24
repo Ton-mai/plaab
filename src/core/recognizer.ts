@@ -1,9 +1,21 @@
 import { CONFIG } from '../config';
+import { bell, ShiftBelief } from './bearings';
 import { turnBetween } from './geometry';
 import type { Origin } from './tracker';
 
-/** สิ่งที่เซนเซอร์ของเครื่องหนึ่งบอกได้ ณ ตอนนี้ มุมเป็นเรเดียน บวกคือซ้าย อ้างทิศกลางเดียวกันทุกเครื่อง */
-export interface Sense {
+/** ทิศศูนย์ของเครื่องหนึ่ง */
+export interface Frame {
+  /** บวกกับทิศของเครื่องนั้นแล้วนับจากทิศเหนือ null คือไม่มีเข็มทิศ */
+  north: number | null;
+  /** เปลี่ยนเมื่อไจโรเครื่องนั้นเริ่มนับใหม่ */
+  zero: number;
+}
+
+/** ทิศของเพื่อนแต่ละคนเทียบกับเรา ที่เรียนรู้มาแล้ว */
+export type Shifts = Map<number, { zeros: string; belief: ShiftBelief }>;
+
+/** สิ่งที่เซนเซอร์ของเครื่องหนึ่งบอกได้ ณ ตอนนี้ มุมเป็นเรเดียน บวกคือซ้าย นับจากศูนย์ของเครื่องนั้นเอง */
+export interface Sense extends Frame {
   /** ทิศที่กล้องหัน null คือก้มเครื่องอยู่หรือไม่มีเซนเซอร์ */
   yaw: number | null;
   /** คนที่กล้องเครื่องนั้นเห็น */
@@ -52,41 +64,82 @@ export interface Verdict {
  */
 export class Recognizer {
   private readonly memory = new Map<number, Memory>();
-  /** ทิศกลางของแต่ละคนเพี้ยนจากเรากี่เรเดียน ปรับเองทุกครั้งที่มองเห็นกัน */
-  private readonly trims: number[];
   private verdicts = new Map<number, Verdict>();
   /** น้ำหนักของคนนอกเทียบกับผู้เล่นหนึ่งคน และเวลาที่เห็นคนนอกเทียบกับเห็นคนทั้งหมด */
   private stranger: number;
+  private learnedAt = 0;
   private outsiders = { seen: 0, all: 0, at: 0 };
 
   constructor(
     private readonly ids: readonly number[],
     private readonly cfg: typeof CONFIG.recognition = CONFIG.recognition,
+    /** ส่งอันเดิมมาในรอบถัดไป จะได้ไม่ต้องหาทิศใหม่ */
+    private readonly shifts: Shifts = new Map(),
   ) {
-    this.trims = ids.map(() => 0);
     this.stranger = cfg.stranger;
   }
 
-  /** @param raw เซนเซอร์ของผู้เล่นตามลำดับ ids null คือไม่มีข้อมูลสด */
-  observe(sightings: readonly Sighting[], raw: readonly (Sense | null)[], now: number): void {
+  /** เครื่องไหนเริ่มนับทิศใหม่ สิ่งที่เรียนรู้มาใช้ไม่ได้แล้ว */
+  private beliefOf(id: number, mine: number, theirs: number): ShiftBelief {
+    const zeros = `${mine} ${theirs}`;
+    const known = this.shifts.get(id);
+    if (known?.zeros === zeros) return known.belief;
+    const belief = new ShiftBelief(this.cfg);
+    this.shifts.set(id, { zeros, belief });
+    return belief;
+  }
+
+  /** ทิศของเพื่อนคนนี้ต้องบวกเท่าไรจึงตรงกับเรา และแน่แค่ไหน */
+  shiftOf(id: number): { shift: number; sure: number } | null {
+    return this.shifts.get(id)?.belief.best ?? null;
+  }
+
+  /**
+   * @param senses เซนเซอร์ของผู้เล่นตามลำดับ ids null คือไม่มีข้อมูลสด
+   * @param me ศูนย์และเข็มทิศของเครื่องเรา
+   */
+  observe(sightings: readonly Sighting[], senses: readonly (Sense | null)[], now: number, me: Frame = { zero: 0, north: null }): void {
     const { longestStepMs } = this.cfg;
-    const senses = raw.map((sense, i) => sense && this.trimmed(sense, i));
+    const beliefs = senses.map((sense, i) => {
+      const belief = sense && this.beliefOf(this.ids[i]!, me.zero, sense.zero);
+      if (belief && sense.north !== null && me.north !== null) belief.hint(sense.north - me.north);
+      return belief;
+    });
+    const ratios = sightings.map((s) => {
+      const old = this.memory.get(s.trackId);
+      const step = old ? Math.min(longestStepMs, now - old.seenAt) : 100;
+      return senses.map((sense, i) => sense && beliefs[i]!.shifts.map((shift) => this.fit(s, sense, shift, step)));
+    });
     // คำนวณจากความจำของเฟรมก่อนให้ครบทุกคนก่อนค่อยเขียนทับ
-    const updated = sightings.map((s): [number, Memory] => {
+    const updated = sightings.map((s, t): [number, Memory] => {
       const old = this.memory.get(s.trackId);
       const m: Memory = { scores: this.inherit(s, now), seenAt: now, since: old?.since ?? now, turn: old?.turn ?? null };
       const step = old ? Math.min(longestStepMs, now - old.seenAt) : 100;
       const turned = this.turned(m, s, senses, now);
       m.scores = m.scores.map((score, i) => {
         const sense = senses[i];
-        return score + (sense ? this.evidence(s, sense, step) : 0) + (turned?.[i] ?? 0);
+        const fits = ratios[t]![i];
+        if (!sense || !fits) return score + (turned?.[i] ?? 0);
+        return score + Math.log(beliefs[i]!.expect(fits)) + this.walked(s, sense, step) + (turned?.[i] ?? 0);
       });
       return [s.trackId, m];
     });
     for (const [trackId, m] of updated) this.memory.set(trackId, m);
     this.decide(sightings.map((s) => s.trackId), now);
     this.countOutsiders(sightings, now);
-    this.align(sightings, senses, now);
+    this.learnShifts(sightings, beliefs, ratios, now);
+  }
+
+  /** คนนี้อาจเป็นใครในภาพก็ได้ หรือไม่อยู่ในภาพ ชั่งตามโอกาสแล้วดูว่ามุมไหนอธิบายสิ่งที่เห็นได้ดี */
+  private learnShifts(sightings: readonly Sighting[], beliefs: readonly (ShiftBelief | null)[], ratios: readonly (readonly (number[] | null)[])[], now: number): void {
+    const step = Math.min(this.cfg.longestStepMs, now - this.learnedAt);
+    this.learnedAt = now;
+    beliefs.forEach((belief, i) => {
+      if (!belief) return;
+      const shares = sightings.map((s) => this.verdicts.get(s.trackId)!.odds[i]!);
+      const absent = Math.max(0.02, 1 - shares.reduce((a, b) => a + b, 0));
+      belief.learn(belief.shifts.map((_, k) => shares.reduce((sum, share, t) => sum + share * (ratios[t]![i]?.[k] ?? 1), absent)), step);
+    });
   }
 
   forget(trackIds: readonly number[]): void {
@@ -144,27 +197,6 @@ export class Recognizer {
     });
   }
 
-  private trimmed(sense: Sense, i: number): Sense {
-    const trim = this.trims[i]!;
-    return { ...sense, yaw: sense.yaw === null ? null : sense.yaw + trim, sees: sense.sees.map((o) => ({ ...o, bearing: o.bearing + trim })) };
-  }
-
-  /** รู้แน่แล้วว่าเป็นใคร และเขาก็เห็นเรา: สองทิศต้องตรงข้ามกันพอดี ส่วนต่างคือเข็มที่ไหล */
-  private align(sightings: readonly Sighting[], senses: readonly (Sense | null)[], now: number): void {
-    const { alignSure, alignWithin, alignGain } = this.cfg;
-    for (const s of sightings) {
-      const { id, odds } = this.verdict(s.trackId, now);
-      const i = id === null ? -1 : this.ids.indexOf(id);
-      if (i < 0 || odds[i]! < alignSure) continue;
-      const gaps = (senses[i]?.sees ?? [])
-        .filter((o) => Math.abs(Math.log(o.range / s.range)) < this.cfg.alignRange)
-        .map((o) => turnBetween(s.bearing + Math.PI, o.bearing))
-        .filter((gap) => Math.abs(gap) < alignWithin * RAD);
-      // เขาเห็นหลายคนในทิศใกล้กัน ไม่รู้ว่าคนไหนคือเรา
-      if (gaps.length === 1) this.trims[i]! += gaps[0]! * alignGain;
-    }
-  }
-
   /** เรียนรู้ว่าแถวนี้มีคนนอกบ่อยแค่ไหน ถ้าไม่มีเลยก็เชื่อง่ายขึ้น ถ้ามีก็ระวังขึ้น */
   private countOutsiders(sightings: readonly Sighting[], now: number): void {
     const { stranger, strangerMin, strangerMax, strangerTrustMs, strangerForgetMs, longestStepMs } = this.cfg;
@@ -185,31 +217,33 @@ export class Recognizer {
     this.stranger = Math.max(strangerMin, Math.min(strangerMax, (n * share) / (1 - share)));
   }
 
-  private evidence(s: Sighting, peer: Sense, stepMs: number): number {
-    const { facingSpanMs, mutualSpanMs, walkingSpanMs } = this.cfg;
-    return (
-      Math.log(this.facingRatio(s, peer)) * (stepMs / facingSpanMs) +
-      Math.log(this.mutualRatio(s, peer)) * (stepMs / mutualSpanMs) +
-      Math.log(this.walkingRatio(s, peer)) * (stepMs / walkingSpanMs)
-    );
+  /** ถ้าทิศของเพื่อนต้องบวก shift สิ่งที่เห็นเข้ากับการเป็นคนนั้นแค่ไหน */
+  private fit(s: Sighting, peer: Sense, shift: number, stepMs: number): number {
+    if (peer.yaw === null) return 1;
+    const { facingSpanMs, mutualSpanMs } = this.cfg;
+    const yaw = peer.yaw + shift;
+    return this.facingRatio(s, yaw) ** (stepMs / facingSpanMs) * this.mutualRatio(s, peer, yaw, shift) ** (stepMs / mutualSpanMs);
+  }
+
+  private walked(s: Sighting, peer: Sense, stepMs: number): number {
+    return Math.log(this.walkingRatio(s, peer)) * (stepMs / this.cfg.walkingSpanMs);
   }
 
   /** อกของคนในภาพหันทางเดียวกับเครื่องของเพื่อนไหม */
-  private facingRatio(s: Sighting, peer: Sense): number {
-    if (s.facing === null || peer.yaw === null) return 1;
+  private facingRatio(s: Sighting, yaw: number): number {
+    if (s.facing === null) return 1;
     const { facingError, facingMistake } = this.cfg;
-    return facingMistake + (1 - facingMistake) * bell(turnBetween(s.facing, peer.yaw), facingError * RAD) * 2 * Math.PI;
+    return facingMistake + (1 - facingMistake) * bell(turnBetween(s.facing, yaw), facingError * RAD) * 2 * Math.PI;
   }
 
   /** ถ้าเป็นคนนี้จริง กล้องของเขาต้องเห็นเราในทิศตรงข้ามพอดี ที่ระยะเท่ากัน */
-  private mutualRatio(s: Sighting, peer: Sense): number {
-    if (peer.yaw === null) return 1;
+  private mutualRatio(s: Sighting, peer: Sense, yaw: number, shift: number): number {
     const { mutualError, rangeError, seesMe, fovEdge } = this.cfg;
     const back = s.bearing + Math.PI;
-    const inside = 1 / (1 + Math.exp((Math.abs(turnBetween(back, peer.yaw)) - peer.halfFov) / (fovEdge * RAD)));
+    const inside = 1 / (1 + Math.exp((Math.abs(turnBetween(back, yaw)) - peer.halfFov) / (fovEdge * RAD)));
     let match = 0;
     for (const other of peer.sees) {
-      const near = bell(turnBetween(other.bearing, back), mutualError * RAD) * 2 * peer.halfFov;
+      const near = bell(turnBetween(other.bearing + shift, back), mutualError * RAD) * 2 * peer.halfFov;
       const level = bell(Math.log(other.range / s.range), rangeError) * RANGE_SPREAD;
       match = Math.max(match, near * level);
     }
@@ -251,7 +285,7 @@ export class Recognizer {
     trackIds.forEach((trackId, t) => {
       const mine = odds[t]!.map((o) => o / total);
       const best = mine.indexOf(Math.max(...mine));
-      const known = mine[best]! >= sure && now - this.memory.get(trackId)!.since >= minWatchMs;
+      const known = mine[best]! >= sure && (this.shiftOf(this.ids[best]!)?.sure ?? 0) >= this.cfg.shiftSure && now - this.memory.get(trackId)!.since >= minWatchMs;
       this.verdicts.set(trackId, { id: known ? this.ids[best]! : null, odds: mine });
     });
   }
@@ -260,7 +294,3 @@ export class Recognizer {
 const RAD = Math.PI / 180;
 /** ระยะของคนในห้องกระจายกว้างราวนี้ในหน่วย log ใช้เทียบว่าระยะตรงกันโดยบังเอิญแค่ไหน */
 const RANGE_SPREAD = 1.5;
-
-function bell(x: number, sigma: number): number {
-  return Math.exp(-0.5 * (x / sigma) ** 2) / (sigma * Math.sqrt(2 * Math.PI));
-}

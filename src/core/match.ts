@@ -2,8 +2,8 @@ import { CONFIG } from '../config';
 import type { Zone } from './shooting';
 import { Weapon } from './weapon';
 
-/** loading: รอทุกเครื่องเปิดกล้อง aligning: รอทุกคนตั้งทิศกลางให้ตรงกัน */
-export type Phase = 'lobby' | 'loading' | 'aligning' | 'countdown' | 'playing';
+/** loading: รอทุกเครื่องเปิดกล้อง */
+export type Phase = 'lobby' | 'loading' | 'countdown' | 'playing';
 
 export interface PlayerView {
   id: number;
@@ -12,7 +12,7 @@ export interface PlayerView {
   compass: boolean;
   hp: number;
   online: boolean;
-  /** เปิดกล้องหรือตั้งทิศเสร็จแล้ว แล้วแต่ขั้น */
+  /** เปิดกล้องเสร็จแล้ว */
   ready: boolean;
 }
 
@@ -170,11 +170,9 @@ export class Match {
   tick(now: number): boolean {
     let changed = false;
     // คนที่หลุดอยู่ไม่ต้องรอ
-    const waiting = this.phase === 'loading' || this.phase === 'aligning';
-    if (waiting && (now >= this.startsAt || this.players.every((p) => p.ready || !p.online))) {
-      const align = this.phase === 'loading';
-      this.phase = align ? 'aligning' : 'countdown';
-      this.startsAt = now + (align ? this.cfg.alignMs : this.cfg.countdownMs);
+    if (this.phase === 'loading' && (now >= this.startsAt || this.players.every((p) => p.ready || !p.online))) {
+      this.phase = 'countdown';
+      this.startsAt = now + this.cfg.countdownMs;
       for (const p of this.players) p.ready = false;
       changed = true;
     } else if (this.phase === 'countdown' && now >= this.startsAt) {

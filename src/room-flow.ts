@@ -6,11 +6,12 @@ import { saveSettings, settings } from './settings';
 import { cleanName } from './core/match';
 import { entryScreen, JOIN_HELP, lobbyScreen, type LobbyScreen } from './ui/room-screens';
 import { problemScreen } from './ui/screens';
+import { BodySense } from './vision/body-sense';
 
 export interface RoomFlowHost {
   show(el: HTMLElement): void;
   /** เปิดกล้องและเข้าเกม คืน null ถ้าเปิดไม่ได้ (แสดงหน้าปัญหาเองแล้ว) */
-  openGame(room: Room, retry: () => void, leave: () => void): Promise<RoomBooth | null>;
+  openGame(room: Room, body: BodySense, retry: () => void, leave: () => void): Promise<RoomBooth | null>;
   closeGame(): void;
   /** กันจอดับตั้งแต่อยู่ในห้องรอ */
   keepAwake(): void;
@@ -24,6 +25,7 @@ export interface RoomFlowHost {
 /** ลำดับหน้าจอของห้อง: ตั้งชื่อ > ห้องรอ > เกม > ห้องรอ */
 export class RoomFlow {
   private room: Room | null = null;
+  private body: BodySense | null = null;
   private lobby: LobbyScreen | null = null;
   private booth: RoomBooth | null = null;
   private opening = false;
@@ -49,7 +51,11 @@ export class RoomFlow {
         const room = await connect();
         if (cancelled) return room.leave();
         this.begin(room);
-        void sensors.then((works) => room.setCompass(works));
+        void sensors.then((works) => {
+          room.setCompass(works);
+          // iPhone ต้องได้อนุญาตก่อนจึงฟังเซนเซอร์ได้
+          if (this.room === room) this.body?.start();
+        });
       } catch (error) {
         console.warn(error);
         entry.problem(JOIN_HELP[error instanceof RoomError ? error.problem : 'network']);
@@ -76,6 +82,8 @@ export class RoomFlow {
     clearTimeout(this.timer);
     this.room?.leave();
     this.room = null;
+    this.body?.stop();
+    this.body = null;
     this.lobby = null;
     this.booth = null;
     this.host.closeGame();
@@ -83,6 +91,7 @@ export class RoomFlow {
 
   private begin(room: Room): void {
     this.room = room;
+    this.body = new BodySense();
     this.host.keepAwake();
     room.listener = {
       changed: () => this.follow(),
@@ -131,6 +140,7 @@ export class RoomFlow {
     this.round = room.state.round;
     const booth = await this.host.openGame(
       room,
+      this.body!,
       () => void this.openGame(room),
       () => {
         this.leave();

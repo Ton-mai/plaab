@@ -817,7 +817,6 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
     radial-gradient(circle at 50% 22%, #ff8a55, #ff5a1c 42%, #d93c02);
   box-shadow: 0 0 0 2.5px #fff;
 }
-.fire.long .fire-core { font-size: 1.25rem; }
 .fire:active .fire-core { transform: scale(0.93); filter: brightness(0.86); }
 .is-empty .fire-core,
 .is-reloading .fire-core { background: radial-gradient(circle at 50% 22%, #a4acb4, #6e777f); }

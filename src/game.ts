@@ -22,6 +22,7 @@ export class Game {
   private aiming = false;
   private zoom = 1;
   private lastDebugAt = 0;
+  private slowFor = 0;
   private lastShot = 'ยังไม่ได้ยิง';
 
   constructor(
@@ -30,6 +31,8 @@ export class Game {
     private readonly booth: Booth,
     private readonly sound: Sound,
     private readonly onPause: () => void,
+    /** จอกระตุกต่อเนื่อง เรียกครั้งเดียว */
+    private readonly onSlow: () => void = () => {},
   ) {
     const { signal } = this.listeners;
     // pointerdown ตอบสนองทันที ไม่ต้องรอยกนิ้วแบบ click
@@ -107,6 +110,7 @@ export class Game {
     const now = performance.now();
     const delta = now - this.lastFrame;
     this.lastFrame = now;
+    this.watchSpeed(delta);
     if (delta > 0 && delta < 1000) this.fps += (1000 / delta - this.fps) * 0.1;
 
     this.updateZoom(delta);
@@ -117,6 +121,14 @@ export class Game {
     }
     this.draw(now);
   };
+
+  private watchSpeed(delta: number): void {
+    if (delta > 1000 || this.slowFor === Infinity) return;
+    this.slowFor = 1000 / this.fps > CONFIG.pacing.slowFrameMs ? this.slowFor + delta : 0;
+    if (this.slowFor < CONFIG.camera.slowMs) return;
+    this.slowFor = Infinity;
+    this.onSlow();
+  }
 
   private updateZoom(delta: number): void {
     const goal = this.aiming ? CONFIG.aim.zoom : 1;
@@ -131,7 +143,6 @@ export class Game {
   private fire(): void {
     if (!this.running) return;
     const now = performance.now();
-    if (this.booth.press?.(now)) return;
     const hold = this.booth.hold?.(now);
     if (hold) {
       this.hud.say(hold);

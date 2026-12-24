@@ -23,7 +23,7 @@ import {
 } from './ui/screens';
 import { askCameraPermission, Camera, CameraError } from './vision/camera';
 import { createDetector, type Detector } from './vision/detector';
-import { hasCompass } from './vision/body-sense';
+import { hasCompass, type BodySense } from './vision/body-sense';
 import { askMotionPermission } from './vision/motion';
 import { installNetworkGuard } from './vision/network-guard';
 
@@ -170,7 +170,7 @@ let invited = cleanCode(params.get('room') ?? '');
 
 const rooms = new RoomFlow(gun, {
   show,
-  openGame: async (room, retry, leave) => (await openSession((hud, overlay, say) => openRoom(room, hud, overlay, say), CAMERA_BOOTH_HELP, retry, leave)) as RoomBooth | null,
+  openGame: async (room, body, retry, leave) => (await openSession((hud, overlay, say) => openRoom(room, body, hud, overlay, say), CAMERA_BOOTH_HELP, retry, leave)) as RoomBooth | null,
   closeGame: endSession,
   keepAwake: () => void keepAwake(),
   askSensors: () => askMotionPermission().then(() => hasCompass()),
@@ -256,7 +256,7 @@ async function openSession(
     return null;
   }
 
-  const game = new Game(hud, overlay, booth, sound, pauseGame);
+  const game = new Game(hud, overlay, booth, sound, pauseGame, () => camera.lower());
   if (booth instanceof RoomBooth) booth.attach(game);
   session = { game, camera, hud, leave, paused: false, menu: null, unlockZoom: lockZoom(hud.root) };
   camera.onLost = () => cameraLost(retry, leave);
@@ -268,9 +268,9 @@ async function openSession(
   return booth;
 }
 
-async function openRoom(room: Room, hud: Hud, overlay: Overlay, say: (text: string) => void): Promise<Booth> {
+async function openRoom(room: Room, body: BodySense, hud: Hud, overlay: Overlay, say: (text: string) => void): Promise<Booth> {
   say('กำลังเตรียมตัวตรวจจับคน');
-  return new RoomBooth(hud, overlay, await loadDetector(), room, sound);
+  return new RoomBooth(hud, overlay, await loadDetector(), room, body, sound);
 }
 
 async function openPeople(hud: Hud, overlay: Overlay, say: (text: string) => void): Promise<Booth> {

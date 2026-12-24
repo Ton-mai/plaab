@@ -7,9 +7,10 @@ export interface ArenaOptions {
   players: number;
   seconds: number;
   seed: number;
-  /** ตั้งทิศกลางเพี้ยน และเข็มไหลต่อนาที */
-  alignError: number;
+  /** เข็มไหลต่อนาที */
   driftPerMinute: number;
+  /** เข็มทิศเพี้ยนกี่องศา null คือไม่มี */
+  compassError: number | null;
   /** อ่านทิศอกจากภาพเพี้ยน และกลับหน้าหลังบ่อยแค่ไหน */
   poseError: number;
   poseFlip: number;
@@ -25,7 +26,7 @@ export interface ArenaOptions {
 }
 
 export const TYPICAL: ArenaOptions = {
-  players: 3, seconds: 120, seed: 1, alignError: 6, driftPerMinute: 1.5, poseError: 25, poseFlip: 0.06, gripError: 12, detect: 0.88, strangers: 0, wait: 0.7,
+  players: 3, seconds: 120, seed: 1, driftPerMinute: 1.5, compassError: 20, poseError: 25, poseFlip: 0.06, gripError: 12, detect: 0.88, strangers: 0, wait: 0.7,
   use: { facing: true, mutual: true, walking: true },
 };
 
@@ -35,7 +36,7 @@ const RAD = Math.PI / 180;
 const STEP = 0.125;
 const HALF_FOV = 33 * RAD;
 
-interface Body { x: number; z: number; yaw: number; goal: [number, number]; walk: boolean; until: number; mode: 'aim' | 'run' | 'down'; target: number; grip: number; offset: number; drift: number; poseErr: number; flipUntil: number; blindUntil: number; height: number; phone: number; stepErr: boolean; stepUntil: number }
+interface Body { x: number; z: number; yaw: number; goal: [number, number]; walk: boolean; until: number; mode: 'aim' | 'run' | 'down'; target: number; grip: number; offset: number; north: number | null; drift: number; poseErr: number; flipUntil: number; blindUntil: number; height: number; phone: number; stepErr: boolean; stepUntil: number }
 
 export function play(o: ArenaOptions): Tally {
   let state = o.seed * 7919 + 13;
@@ -44,8 +45,9 @@ export function play(o: ArenaOptions): Tally {
   const total = o.players + o.strangers;
   const bodies: Body[] = Array.from({ length: total }, (_, i) => ({
     x: random() * 5, z: random() * 7, yaw: random() * 6.28, goal: [random() * 5, random() * 7], walk: true, until: 0, mode: 'aim', target: (i + 1) % o.players,
-    grip: 0, offset: normal() * o.alignError * RAD, drift: ((normal() * o.driftPerMinute) / 60) * RAD, poseErr: 0, flipUntil: 0, blindUntil: 0, height: Math.exp(normal() * 0.08), phone: 0, stepErr: false, stepUntil: 0,
+    grip: 0, offset: random() * 2 * Math.PI, north: null, drift: ((normal() * o.driftPerMinute) / 60) * RAD, poseErr: 0, flipUntil: 0, blindUntil: 0, height: Math.exp(normal() * 0.08), phone: 0, stepErr: false, stepUntil: 0,
   }));
+  for (const b of bodies) if (o.compassError !== null) b.north = normal() * o.compassError * RAD - b.offset;
   const eyes = Array.from({ length: o.players }, (_, me) => {
     const ids = bodies.map((_, i) => i).filter((i) => i !== me && i < o.players);
     return { ids, recognizer: new Recognizer(ids, { ...CONFIG.recognition, ...o.cfg } as typeof CONFIG.recognition), tracks: new Map<number, number>(), lost: new Map<number, number>(), next: 1 };
@@ -101,6 +103,8 @@ export function play(o: ArenaOptions): Tally {
       return {
         yaw: b.mode === 'down' ? null : reported,
         halfFov: HALF_FOV,
+        zero: 1,
+        north: b.north,
         walking: o.use.walking ? (b.walk !== b.stepErr ? 0.85 : 0.15) : null,
         sees: o.use.mutual ? seen.map((s) => ({ bearing: reported + turnBetween(s.bearing, b.phone) + normal() * 2 * RAD, range: s.range * Math.exp(normal() * 0.12) * bodies[s.who]!.height })) : [],
       };
@@ -139,7 +143,7 @@ export function play(o: ArenaOptions): Tally {
         };
       });
       for (const s of sightings) if (s.walking !== null) s.walking = Math.max(0, Math.min(1, s.walking));
-      if (sent.length) eye.recognizer.observe(sightings, eye.ids.map((id) => sent[id] ?? null), now);
+      if (sent.length) eye.recognizer.observe(sightings, eye.ids.map((id) => sent[id] ?? null), now, { zero: 1, north: b.north });
       if (b.mode !== 'aim' || random() > STEP / 0.4) return;
       const hit = seen.filter((s) => Math.abs(turnBetween(s.bearing, b.phone)) < 0.2 / s.range + 0.01).sort((a, c) => a.range - c.range)[0];
       if (!hit) return;

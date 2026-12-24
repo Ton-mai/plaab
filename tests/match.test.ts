@@ -4,7 +4,7 @@ import { cleanName, Match } from '../src/core/match';
 import { parseToGuest, parseToHost } from '../src/core/messages';
 import { cleanCode, newRoomCode } from '../src/core/room-code';
 
-const { countdownMs, returnMs, lobbyReturnMs, claimMs, alignMs } = CONFIG.room;
+const { countdownMs, returnMs, lobbyReturnMs, claimMs } = CONFIG.room;
 const GAP = CONFIG.weapon.cooldownMs;
 const { maxHp, body, head } = CONFIG.damage;
 
@@ -19,7 +19,7 @@ function room(count: number): { match: Match; ids: number[] } {
   return { match, ids };
 }
 const allReady = (m: Match, ids: number[], now: number) => {
-  for (const phase of ['loading', 'aligning'] as const) ids.forEach((id) => m.ready(id, phase, now));
+  ids.forEach((id) => m.ready(id, 'loading', now));
 };
 /** เลขนัดไม่ซ้ำ */
 let shot = 0;
@@ -84,7 +84,7 @@ describe('รอทุกเครื่องพร้อม', () => {
     match.fire(ids[0]!, ++shot, ids[1]!, 'head', countdownMs + 1000);
     expect(hp(match, ids[1]!)).toBe(CONFIG.damage.maxHp);
     match.ready(ids[1]!, 'loading', 9000);
-    expect(match.snapshot(9000)).toMatchObject({ phase: 'aligning' });
+    expect(match.snapshot(9000)).toMatchObject({ phase: 'countdown', startsInMs: countdownMs });
   });
   it('ไม่รอคนที่หลุด และไม่รอเกินเวลา', () => {
     const a = room(2);
@@ -92,7 +92,7 @@ describe('รอทุกเครื่องพร้อม', () => {
     a.match.ready(a.ids[0]!, 'loading', 0);
     a.match.setOffline(a.ids[1]!, 10);
     expect(a.match.tick(20)).toBe(true);
-    expect(a.match.snapshot(20).phase).toBe('aligning');
+    expect(a.match.snapshot(20).phase).toBe('countdown');
     const b = room(2);
     b.match.start(0);
     expect(b.match.tick(readyMs - 1)).toBe(false);
@@ -107,31 +107,6 @@ describe('รอทุกเครื่องพร้อม', () => {
     expect(match.snapshot(0).players.every((p) => !p.ready)).toBe(true);
     match.leave(ids[0]!);
     expect(match.snapshot(0)).toMatchObject({ phase: 'lobby', winner: null });
-  });
-});
-
-describe('ตั้งทิศก่อนเริ่ม', () => {
-  const loaded = (count: number) => {
-    const r = room(count);
-    r.match.start(0);
-    r.ids.forEach((id) => r.match.ready(id, 'loading', 0));
-    return r;
-  };
-  it.each([2, 3, 4])('%i คนต้องตั้งทิศครบก่อนนับถอยหลัง', (count) => {
-    const { match, ids } = loaded(count);
-    expect(match.snapshot(0)).toMatchObject({ phase: 'aligning' });
-    expect(match.snapshot(0).players.every((p) => !p.ready)).toBe(true);
-    // ข้อความซ้ำจากขั้นก่อนไม่นับ
-    match.ready(ids[0]!, 'loading', 10);
-    expect(match.snapshot(0).players[0]!.ready).toBe(false);
-    ids.forEach((id) => match.ready(id, 'aligning', 20));
-    expect(match.snapshot(20)).toMatchObject({ phase: 'countdown', startsInMs: countdownMs });
-  });
-  it('ไม่รอคนที่ไม่ตั้งทิศตลอดไป', () => {
-    const { match } = loaded(3);
-    expect(match.tick(alignMs - 1)).toBe(false);
-    expect(match.tick(alignMs)).toBe(true);
-    expect(match.snapshot(alignMs).phase).toBe('countdown');
   });
 });
 
@@ -280,11 +255,11 @@ describe('ข้อความระหว่างเครื่อง', () =
   });
 
   it('เซนเซอร์: ตัวเลขจริงผ่าน ค่าเพี้ยนถูกทิ้ง', () => {
-    const sense = { yaw: -1.2, halfFov: 0.57, walking: 0.4, sees: [{ bearing: 2.1, range: 3.4 }] };
+    const sense = { yaw: -1.2, north: 0.5, zero: 77, halfFov: 0.57, walking: 0.4, sees: [{ bearing: 2.1, range: 3.4 }] };
     expect(parseToHost({ type: 'sense', sense: { ...sense, extra: 'x' } })).toEqual({ type: 'sense', sense });
-    expect(parseToGuest({ type: 'sense', id: 2, sense: { ...sense, yaw: null, walking: null } })).toEqual({ type: 'sense', id: 2, sense: { ...sense, yaw: null, walking: null } });
+    expect(parseToGuest({ type: 'sense', id: 2, sense: { ...sense, yaw: null, north: null, walking: null } })).toEqual({ type: 'sense', id: 2, sense: { ...sense, yaw: null, north: null, walking: null } });
     for (const bad of [
-      { ...sense, yaw: NaN }, { ...sense, yaw: '1' }, { ...sense, walking: 2 }, { ...sense, halfFov: -1 }, { ...sense, sees: [{ bearing: 1, range: 0 }] }, { ...sense, sees: Array(9).fill(sense.sees[0]) },
+      { ...sense, yaw: NaN }, { ...sense, yaw: '1' }, { ...sense, north: 99 }, { ...sense, zero: undefined }, { ...sense, walking: 2 }, { ...sense, halfFov: -1 }, { ...sense, sees: [{ bearing: 1, range: 0 }] }, { ...sense, sees: Array(9).fill(sense.sees[0]) },
     ]) expect(parseToHost({ type: 'sense', sense: bad })).toBeNull();
   });
 

@@ -46,12 +46,19 @@ class WorkerDetector implements Detector {
   /** ออกจากเกมแล้วเข้าใหม่เร็ว ๆ เฟรมค้างของเกมก่อนต้องจบก่อน */
   private last: Promise<unknown> = Promise.resolve();
   private pending: { resolve: (r: EngineResult) => void; reject: (e: Error) => void } | null = null;
+  /** worker พังหรือค้าง เปิดตัวใหม่ก่อนตรวจเฟรมถัดไป */
+  private broken = false;
 
   private constructor(
-    private readonly worker: Worker,
+    private worker: Worker,
+    private readonly options: EngineOptions,
     readonly info: DetectorInfo,
   ) {
-    worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
+    this.listen();
+  }
+
+  private listen(): void {
+    this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
       if (data.type === 'result') {
         this.info.delegate = data.delegate;
         this.pending?.resolve(data);
@@ -60,29 +67,27 @@ class WorkerDetector implements Detector {
       }
       this.pending = null;
     };
-    worker.onerror = (event) => {
-      this.pending?.reject(new Error(event.message));
-      this.pending = null;
-    };
+    this.worker.onerror = (event) => this.fail(event.message);
   }
 
-  static create(options: EngineOptions): Promise<WorkerDetector> {
-    const worker = new Worker(new URL('./pose-worker.ts', import.meta.url), { type: 'module' });
-    return new Promise((resolve, reject) => {
-      const fail = (message: string) => {
-        worker.terminate();
-        reject(new Error(message));
-      };
-      worker.onerror = (event) => fail(event.message || 'โหลด worker ไม่สำเร็จ');
-      worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
-        if (data.type === 'ready') {
-          resolve(new WorkerDetector(worker, { thread: 'worker', delegate: data.delegate }));
-        } else if (data.type === 'init-failed') {
-          fail(data.message);
-        }
-      };
-      worker.postMessage({ type: 'init', options } satisfies ToWorker);
-    });
+  private fail(message: string): void {
+    this.broken = true;
+    this.pending?.reject(new Error(message));
+    this.pending = null;
+  }
+
+  static async create(options: EngineOptions): Promise<WorkerDetector> {
+    const { worker, delegate } = await openWorker(options);
+    return new WorkerDetector(worker, options, { thread: 'worker', delegate });
+  }
+
+  private async replace(): Promise<void> {
+    this.worker.terminate();
+    const { worker, delegate } = await openWorker(this.options);
+    this.worker = worker;
+    this.info.delegate = delegate;
+    this.listen();
+    this.broken = false;
   }
 
   detect(video: HTMLVideoElement, timestamp: number, zoom: number): Promise<Detection> {
@@ -92,13 +97,40 @@ class WorkerDetector implements Detector {
   }
 
   private async send(video: HTMLVideoElement, timestamp: number, zoom: number): Promise<Detection> {
+    if (this.broken) await this.replace();
     const region = regionOf(video, zoom);
     const bitmap = await captureFrame(video, region);
     return new Promise((resolve, reject) => {
-      this.pending = { resolve: (r) => resolve({ ...r, region }), reject };
+      const timer = setTimeout(() => this.fail('ตัวตรวจจับไม่ตอบ'), CONFIG.detector.timeoutMs);
+      this.pending = {
+        resolve: (r) => {
+          clearTimeout(timer);
+          resolve({ ...r, region });
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      };
       this.worker.postMessage({ type: 'frame', bitmap, timestamp } satisfies ToWorker, [bitmap]);
     });
   }
+}
+
+function openWorker(options: EngineOptions): Promise<{ worker: Worker; delegate: Delegate }> {
+  const worker = new Worker(new URL('./pose-worker.ts', import.meta.url), { type: 'module' });
+  return new Promise((resolve, reject) => {
+    const fail = (message: string) => {
+      worker.terminate();
+      reject(new Error(message));
+    };
+    worker.onerror = (event) => fail(event.message || 'โหลด worker ไม่สำเร็จ');
+    worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
+      if (data.type === 'ready') resolve({ worker, delegate: data.delegate });
+      else if (data.type === 'init-failed') fail(data.message);
+    };
+    worker.postMessage({ type: 'init', options } satisfies ToWorker);
+  });
 }
 
 async function createMainThreadDetector(options: EngineOptions): Promise<Detector> {

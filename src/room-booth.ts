@@ -4,7 +4,6 @@ import type { Rect } from './core/geometry';
 import type { MatchEvent, Phase, PlayerView } from './core/match';
 import { focalLength } from './core/orientation';
 import type { Sense } from './core/recognizer';
-import type { AlignProblem } from './core/senses';
 import type { Zone } from './core/shooting';
 import { Spotter } from './core/spotter';
 import type { Track } from './core/tracker';
@@ -16,14 +15,8 @@ import { describeShot, PeopleWatcher, type Person } from './people-watcher';
 import type { Hud } from './ui/hud';
 import type { Overlay } from './ui/overlay';
 import { SEATS } from './ui/pictures';
-import { BodySense } from './vision/body-sense';
+import type { BodySense } from './vision/body-sense';
 import type { Detector } from './vision/detector';
-
-const ALIGN_HELP: Record<AlignProblem, string> = {
-  silent: 'เซนเซอร์ยังไม่ส่งค่า ขยับเครื่องแล้วกดใหม่',
-  tilted: 'ตั้งเครื่องขึ้น ให้กล้องมองตรงไปข้างหน้า',
-  moving: 'ถือนิ่ง ๆ ก่อน แล้วกดใหม่',
-};
 
 /**
  * ห้องหลายเครื่อง: เครื่องนี้บอกว่าเล็งโดนใคร เจ้าของห้องตัดสินว่านับไหม
@@ -33,11 +26,9 @@ export class RoomBooth implements Booth {
   private readonly watcher: PeopleWatcher;
   private readonly rivals: readonly number[];
   private readonly spotter: Spotter;
-  private readonly body = new BodySense();
   /** นัดที่ยิงแล้วแต่ยังไม่รู้ว่าโดนใคร รอหลักฐานอยู่ */
   private waiting: { shot: number; trackId: number; zone: Zone; until: number }[] = [];
   private shots = 0;
-  private guideId: number | null = null;
   private game: Game | null = null;
   private lastCount = 0;
   private readyToldAt = -Infinity;
@@ -48,10 +39,11 @@ export class RoomBooth implements Booth {
     view: Overlay,
     detector: Detector,
     private readonly room: Room,
+    private readonly body: BodySense,
     private readonly sound: Sound,
   ) {
     this.rivals = room.state.players.filter((p) => p.id !== room.me).map((p) => p.id);
-    this.spotter = new Spotter(this.rivals);
+    this.spotter = new Spotter(this.rivals, body.shifts);
     this.watcher = new PeopleWatcher(hud.video, view, detector, {
       personOf: (track, now) => this.personOf(track.id, now),
       onDetect: (tracks, capturedAt, region) => this.look(tracks, capturedAt, region),
@@ -91,12 +83,9 @@ export class RoomBooth implements Booth {
 
   start(now: number): void {
     this.watcher.start(now);
-    this.body.start();
   }
 
-  stop(): void {
-    this.body.stop();
-  }
+  stop(): void {}
 
   update(now: number, delta: number, zoom: number, aiming: boolean): void {
     this.watcher.update(now, delta, zoom, aiming);
@@ -113,28 +102,21 @@ export class RoomBooth implements Booth {
       this.tellReady(now);
       const names = this.unready();
       this.hud.setBanner('รอเพื่อน', names ? `${names} กำลังเปิดกล้อง` : 'กำลังจะเริ่ม');
-    } else if (state.phase === 'aligning') {
-      if (this.body.heading.aligned) this.tellReady(now);
-      const names = this.unready();
-      if (this.body.heading.aligned) this.hud.setBanner('ตั้งทิศแล้ว', names ? `ถือค้างไว้ก่อน รอ ${names}` : 'กำลังจะเริ่ม');
-      else this.hud.setBanner('เอาเครื่องมาชิดกัน', 'ทุกคนหันกล้องไปทางเดียวกัน ถือนิ่ง แล้วกดตั้งทิศ');
     } else if (state.phase === 'countdown') {
       const left = Math.max(1, Math.ceil((startsAt - now) / 1000));
       if (left !== this.lastCount) {
         this.sound.count(false);
         this.lastCount = left;
       }
-      this.hud.setBanner(String(left), 'กระจายกันออกไป แล้วหันหน้าหากัน');
+      this.hud.setBanner(String(left), 'กระจายกันออกไป แล้วหันกล้องหากัน');
     } else if (state.phase === 'playing') {
       if (this.lastCount !== -1) {
         this.lastCount = -1;
         this.sound.count(true);
         this.hud.say('เริ่ม!', 'good');
       }
-      if (this.pressAligns()) this.hud.setBanner(`ยืนข้าง ${this.guideFriend()?.name ?? 'เพื่อน'}`, 'ทิศหายไป หันกล้องไปทางเดียวกับเขา แล้วกดตั้งทิศ');
-      else this.hud.setBanner('');
+      this.hud.setBanner('');
     }
-    this.hud.setFireLabel(!this.pressAligns() ? 'ยิง' : this.body.heading.aligned ? 'ตั้งใหม่' : 'ตั้งทิศ');
   }
 
   /** บอกซ้ำจนเจ้าของห้องรับรู้ เผื่อหลุดพอดี */
@@ -148,38 +130,6 @@ export class RoomBooth implements Booth {
     return this.room.state.players.filter((p) => p.online && !p.ready && p.id !== this.room.me).map((p) => p.name).join(', ');
   }
 
-  /** ปุ่มยิงเป็นปุ่มตั้งทิศ: ก่อนเริ่ม และเมื่อทิศหายกลางเกม เช่น โหลดหน้าใหม่ */
-  private pressAligns(): boolean {
-    if (this.phase === 'lobby' || this.phase === 'loading') return false;
-    return this.phase === 'aligning' || (!this.body.heading.aligned && this.myHp > 0);
-  }
-
-  /** เพื่อนที่ใช้เทียบทิศเมื่อเกมเริ่มไปแล้ว เลือกแล้วไม่เปลี่ยน เพราะผู้เล่นเดินไปยืนข้างเขา */
-  private guideFriend(): PlayerView | undefined {
-    const usable = (id: number) => this.spotter.hasAligned(id) && this.player(id)?.online;
-    if (this.guideId === null || !usable(this.guideId)) this.guideId = this.rivals.find(usable) ?? null;
-    return this.guideId === null ? undefined : this.player(this.guideId);
-  }
-
-  press(now: number): boolean {
-    if (!this.pressAligns()) return false;
-    const friend = this.phase === 'aligning' ? undefined : this.guideFriend();
-    const yaw = friend ? this.spotter.yawOf(friend.id, now) : 0;
-    if (friend && yaw === null) {
-      this.hud.say(`ให้ ${friend.name} ยกเครื่องขึ้นก่อน`, 'bad');
-      return true;
-    }
-    const problem = this.body.heading.align(now, yaw ?? 0);
-    if (problem) this.hud.say(ALIGN_HELP[problem], 'bad');
-    else {
-      this.guideId = null;
-      this.sound.count(false);
-      vibrate('reloaded');
-      if (this.phase !== 'aligning') this.hud.say('ตั้งทิศแล้ว', 'good');
-    }
-    return true;
-  }
-
   // ---- เซนเซอร์ ----
 
   private look(tracks: readonly Track[], capturedAt: number, region: Rect): void {
@@ -187,7 +137,9 @@ export class RoomBooth implements Booth {
     this.spotter.see(
       tracks,
       {
-        yaw: this.body.heading.at(capturedAt - CONFIG.recognition.cameraLagMs),
+        yaw: this.body.heading.gaze(capturedAt - CONFIG.recognition.cameraLagMs)?.yaw ?? null,
+        north: this.body.heading.north,
+        zero: this.body.heading.zero,
         focalPx: focalLength({ width, height }, CONFIG.camera.longSideFov),
         centreX: width / 2,
         width: region.width,
@@ -200,7 +152,7 @@ export class RoomBooth implements Booth {
     if (now - this.senseToldAt < CONFIG.room.senseMs) return;
     if (this.phase !== 'countdown' && this.phase !== 'playing') return;
     this.senseToldAt = now;
-    this.room.tellSense(this.spotter.report(this.body.heading.at(now), this.body.steps.read(now), now));
+    this.room.tellSense(this.spotter.report(this.body.heading.gaze(now)?.yaw ?? null, this.body.heading, this.body.steps.read(now), now));
   }
 
   onSense(id: number, sense: Sense): void {
@@ -294,14 +246,18 @@ export class RoomBooth implements Booth {
     if (!this.room.connected) return 'สัญญาณหลุด กำลังต่อใหม่';
     if (this.phase !== 'playing') return '';
     if (this.myHp <= 0) return 'คุณออกแล้ว รอดูจนจบเกม';
-    return this.pressAligns() ? '' : this.watcher.notice(now);
+    return this.watcher.notice(now) || (this.spotter.oriented ? '' : 'หันกล้องหาเพื่อน เกมกำลังหาทิศ');
   }
 
   debugLines(now: number): string[] {
     const lines = this.watcher.debugLines(now);
     const degrees = (x: number | null) => (x === null ? '-' : `${Math.round((x * 180) / Math.PI)}°`);
-    const yaws = this.rivals.map((id) => `${this.player(id)?.name ?? '-'} ${degrees(this.spotter.yawOf(id, now))}`);
-    lines.push(`ทิศ เรา ${degrees(this.body.heading.at(now))} ${yaws.join(' ')} เดิน ${this.body.steps.read(now)?.toFixed(1) ?? '-'}`);
+    const yaws = this.rivals.map((id) => {
+      const known = this.spotter.yawOf(id, now);
+      return `${this.player(id)?.name ?? '-'} ${degrees(known?.yaw ?? null)} แน่ ${Math.round((known?.sure ?? 0) * 100)}%`;
+    });
+    const { heading, steps } = this.body;
+    lines.push(`ทิศ เรา ${degrees(heading.gaze(now)?.yaw ?? null)} ${yaws.join(' ')} เข็มทิศ ${degrees(heading.north)} เดิน ${steps.read(now)?.toFixed(1) ?? '-'}`);
     for (const { trackId } of this.watcher.seen(now)) {
       const { id, odds } = this.spotter.verdict(trackId, now);
       const shares = odds.map((o, i) => `${this.player(this.rivals[i]!)?.name ?? '-'} ${Math.round(o * 100)}%`);

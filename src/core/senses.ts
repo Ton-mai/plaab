@@ -4,15 +4,19 @@ import { LM, type Pose } from './pose';
 
 const RAD = Math.PI / 180;
 
-/** ตั้งทิศไม่ได้เพราะ: เซนเซอร์เงียบ ก้มเครื่องอยู่ หรือถือไม่นิ่ง */
-export type AlignProblem = 'silent' | 'tilted' | 'moving';
-
 /** จำทิศที่กล้องหันย้อนหลังสั้น ๆ เพราะผลตรวจจับมาช้ากว่าตอนถ่าย */
 export class HeadingLog {
   private samples: { at: number; yaw: number; tilt: number }[] = [];
-  private zero: number | null = null;
+  /** ค่าล่าสุดจากไจโร */
+  get latest(): { at: number; yaw: number } | undefined {
+    return this.samples.at(-1);
+  }
 
-  constructor(private readonly cfg: Pick<typeof CONFIG.recognition, 'maxTilt' | 'headingStaleMs' | 'alignStillMs' | 'alignStillTurn'> = CONFIG.recognition) {}
+  private readonly compass = { x: 0, y: 0, since: 0, last: 0 };
+  /** เลขสุ่ม เปลี่ยนเมื่อเซนเซอร์อาจเริ่มนับใหม่ */
+  zero = newZero();
+
+  constructor(private readonly cfg: Pick<typeof CONFIG.recognition, 'maxTilt' | 'headingStaleMs' | 'compassWarmMs'> = CONFIG.recognition) {}
 
   /** @param yaw เรเดียน บวกคือซ้าย @param tilt เงยเป็นบวก ก้มเป็นลบ */
   add(yaw: number, tilt: number, at: number): void {
@@ -20,39 +24,28 @@ export class HeadingLog {
     while (this.samples.length > 2 && this.samples[1]!.at < at - 1500) this.samples.shift();
   }
 
-  get aligned(): boolean {
-    return this.zero !== null;
+  /** เข็มทิศบอกว่าทิศดิบต้องบวกเท่าไรจึงนับจากทิศเหนือ เก็บค่าเฉลี่ยเพราะเข็มแกว่ง */
+  addNorth(north: number, at: number): void {
+    const c = this.compass;
+    if (c.since === 0) c.since = at;
+    c.last = at;
+    c.x += Math.cos(north);
+    c.y += Math.sin(north);
   }
 
-  /**
-   * ให้ทิศที่ถือค้างอยู่ก่อนกดนับเป็นทิศ `to` คืน null ถ้าสำเร็จ
-   * ใช้ค่าเฉลี่ยก่อนนิ้วแตะ เพราะแรงกดทำให้เครื่องขยับ
-   */
-  align(now: number, to = 0): AlignProblem | null {
-    const { alignStillMs, alignStillTurn, maxTilt } = this.cfg;
-    const held = this.samples.filter((s) => now - s.at <= alignStillMs);
-    const first = held[0];
-    if (!first) return 'silent';
-    if (held.some((s) => Math.abs(s.tilt) > maxTilt * RAD)) return 'tilted';
-    const turns = held.map((s) => turnBetween(s.yaw, first.yaw));
-    if (Math.max(...turns) - Math.min(...turns) > alignStillTurn * RAD) return 'moving';
-    this.zero = first.yaw + turns.reduce((a, b) => a + b, 0) / turns.length - to;
-    return null;
+  get north(): number | null {
+    const { x, y, since, last } = this.compass;
+    return since > 0 && last - since >= this.cfg.compassWarmMs ? Math.atan2(y, x) : null;
   }
 
-  /** เซนเซอร์อาจเริ่มนับใหม่ เช่น สลับแอป ทิศกลางเดิมจึงใช้ไม่ได้แล้ว */
+  /** เซนเซอร์อาจเริ่มนับใหม่ เช่น สลับแอป สิ่งที่รู้เรื่องทิศจึงใช้ไม่ได้แล้ว */
   reset(): void {
     this.samples = [];
-    this.zero = null;
+    this.zero = newZero();
+    Object.assign(this.compass, { x: 0, y: 0, since: 0, last: 0 });
   }
 
-  /** ทิศเทียบกับทิศกลาง null ถ้ายังไม่ตั้งทิศ ก้มเครื่องอยู่ หรือเซนเซอร์เงียบ */
-  at(time: number): number | null {
-    const gaze = this.gaze(time);
-    return gaze === null || this.zero === null ? null : turnBetween(gaze.yaw, this.zero);
-  }
-
-  /** ทิศดิบ ใช้ได้ตั้งแต่ยังไม่ตั้งทิศ บอกได้แค่ว่าหันไปจากเดิมเท่าไร */
+  /** ทิศดิบ นับจากศูนย์ของเครื่องนี้ null ถ้าก้มเครื่องอยู่หรือเซนเซอร์เงียบ */
   gaze(time: number): Gaze | null {
     const { samples } = this;
     const next = samples.findIndex((s) => s.at >= time);
@@ -63,6 +56,8 @@ export class HeadingLog {
     return { yaw: a.yaw + turnBetween(b.yaw, a.yaw) * part, tilt: a.tilt + (b.tilt - a.tilt) * part };
   }
 }
+
+const newZero = () => 1 + Math.floor(Math.random() * 999_998);
 
 /** เครื่องสั่นตามการก้าวเดินไหม จากมาตรวัดความเร่ง */
 export class StepMeter {
