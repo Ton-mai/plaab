@@ -17,9 +17,10 @@ const FAILURES_BEFORE_NOTICE = 3;
 const LONELY_MS = 1500;
 
 /** ใครอยู่ตรงนี้ โหมดซ้อมกับห้องหลายเครื่องตอบต่างกัน */
-export interface Person extends Pick<OverlayTarget, 'hp' | 'reviving'> {
+export interface Person extends Pick<OverlayTarget, 'hp' | 'reviving' | 'note'> {
   id: number;
   name?: string;
+  /** ยิงไม่เข้า: ออกแล้ว กันยิงอยู่ หรือทีมเดียวกัน */
   out: boolean;
   unsure?: boolean;
 }
@@ -152,6 +153,12 @@ export class PeopleWatcher {
     };
   }
 
+  /** โฟกัสเป็นพิกเซลจอ ของที่ลอยในห้องจึงขยับเท่ากับของจริงในภาพ */
+  get focalPx(): number {
+    const { videoWidth: width, videoHeight: height } = this.video;
+    return focalLength({ width, height }, CONFIG.camera.longSideFov) * (this.transform()?.scale ?? 1);
+  }
+
   private transform(): CoverTransform | null {
     const base = coverTransform({ width: this.video.videoWidth, height: this.video.videoHeight }, this.view);
     return base && zoomTransform(base, this.view, this.zoom);
@@ -191,6 +198,7 @@ export class PeopleWatcher {
         unsure: t.unsure,
         aimed: aimed.hit && aimed.targetId === t.id,
         reviving: t.person.reviving,
+        note: t.person.note,
       };
       if (debug) overlay.hitboxes(target);
       overlay.target(target);

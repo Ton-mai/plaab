@@ -5,6 +5,7 @@ import type { RoomBooth } from './room-booth';
 import { saveSettings, settings } from './settings';
 import { cleanName } from './core/match';
 import { entryScreen, JOIN_HELP, lobbyScreen, type LobbyScreen } from './ui/room-screens';
+import { resultScreen } from './ui/results';
 import { problemScreen } from './ui/screens';
 import { BodySense } from './vision/body-sense';
 
@@ -22,7 +23,7 @@ export interface RoomFlowHost {
   exit(): void;
 }
 
-/** ลำดับหน้าจอของห้อง: ตั้งชื่อ > ห้องรอ > เกม > ห้องรอ */
+/** ลำดับหน้าจอของห้อง: ตั้งชื่อ > ห้องรอ > เกม > สรุปผล > ห้องรอ */
 export class RoomFlow {
   private room: Room | null = null;
   private body: BodySense | null = null;
@@ -106,6 +107,7 @@ export class RoomFlow {
         this.host.show(problemScreen(title, help, 'เข้าห้องอีกครั้ง', () => this.enter(reason === 'lost' ? room.code : ''), () => this.host.exit()));
       },
     };
+    if (room.isHost) room.setRules(settings.rules);
     this.showLobby(room);
     this.follow();
   }
@@ -124,11 +126,14 @@ export class RoomFlow {
     }
     if (this.booth && this.timer === undefined) {
       this.booth.finish();
+      const result = room.state;
       this.timer = setTimeout(() => {
         this.timer = undefined;
         this.booth = null;
         this.host.closeGame();
-        this.showLobby(room);
+        // ออกกันหมดก่อนเริ่มยิง ไม่มีอะไรให้สรุป
+        if (result.winners) this.host.show(resultScreen(result, room.me, () => this.showLobby(room)));
+        else this.showLobby(room);
       }, CONFIG.room.resultMs);
     }
     this.lobby?.update();
@@ -167,6 +172,12 @@ export class RoomFlow {
         saveSettings({ gun: id });
         room.setGun(id);
       },
+      rules: (change) => {
+        const rules = { ...room.state.rules, ...change };
+        saveSettings({ rules });
+        room.setRules(rules);
+      },
+      team: (team) => room.setTeam(team),
       share: () => share(room.code),
       leave: () => {
         this.leave();

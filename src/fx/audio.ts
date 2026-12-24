@@ -145,6 +145,18 @@ export class Sound {
     this.tone('square', last ? 1174 : 587, last ? 1174 : 587, 0, last ? 0.35 : 0.1, 0.2);
   }
 
+  /** เก็บกล่องยาได้ */
+  heal(): void {
+    this.hiss(2400, 0, 0.12, 0.2, 'bandpass', 5200);
+    [523, 784, 1046].forEach((f, i) => this.tone('sine', f, f * 1.01, 0.04 + i * 0.08, 0.22, 0.45));
+  }
+
+  /** เกิดใหม่ */
+  back(): void {
+    this.tone('sawtooth', 130, 520, 0, 0.32, 0.14);
+    [392, 587, 784].forEach((f, i) => this.tone('triangle', f, f, 0.1 + i * 0.09, 0.18, 0.45));
+  }
+
   victory(): void {
     [523, 659, 784, 1046].forEach((f, i) => this.tone('triangle', f, f, i * 0.12, i === 3 ? 0.5 : 0.14, 0.5));
   }

@@ -3,6 +3,7 @@ import './style.css';
 import type { Booth } from './booth';
 import { DroneBooth } from './drone-booth';
 import { DroneView } from './drone/view';
+import { FirstAid } from './first-aid';
 import { Sound } from './fx/audio';
 import { Game } from './game';
 import { GUNS, type GunId, type GunSpec } from './core/guns';
@@ -16,6 +17,7 @@ import { RoomBooth } from './room-booth';
 import { RoomFlow } from './room-flow';
 import { settings } from './settings';
 import { Hud } from './ui/hud';
+import { kitPicture } from './ui/pictures';
 import { Overlay } from './ui/overlay';
 import { lockZoom } from './ui/zoom-lock';
 import {
@@ -276,7 +278,7 @@ async function openSession(
 
 async function openRoom(room: Room, body: BodySense, hud: Hud, overlay: Overlay, say: (text: string) => void, spec: GunSpec): Promise<Booth> {
   say('กำลังเตรียมตัวตรวจจับคน');
-  return new RoomBooth(hud, overlay, await loadDetector(), room, body, sound, spec);
+  return new RoomBooth(hud, overlay, await loadDetector(), room, body, sound, spec, new FirstAid(kitPicture(gun)));
 }
 
 async function openPeople(hud: Hud, overlay: Overlay, say: (text: string) => void, spec: GunSpec): Promise<Booth> {

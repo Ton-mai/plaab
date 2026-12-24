@@ -18,6 +18,22 @@ export interface SquadMate {
   color: string;
   hp: number;
   online: boolean;
+  /** ทีมเดียวกับเรา */
+  ally: boolean;
+  /** แต้ม แสดงเฉพาะแบบจับเวลา */
+  kills: number | null;
+  /** เลือดหมดแล้วแต่กำลังจะเกิดใหม่ */
+  returning: boolean;
+}
+
+/** เวลาและแต้มกลางจอด้านบน */
+export interface Clock {
+  left: string;
+  /** ใกล้หมดเวลา */
+  urgent: boolean;
+  /** เรากับฝั่งที่แต้มมากสุดในบรรดาที่เหลือ */
+  ours: readonly [label: string, kills: number];
+  theirs: readonly [label: string, kills: number];
 }
 
 /** เสียงรีโหลดเมื่อเครื่องแสดงปืน 3D ไม่ได้ (สัดส่วนของเวลารีโหลด) */
@@ -49,12 +65,14 @@ export class Hud {
   private readonly banner: HTMLElement;
   private readonly self: HTMLElement;
   private readonly squad: HTMLElement;
+  private readonly clock: HTMLElement;
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   private messageTimer: ReturnType<typeof setTimeout> | undefined;
   private shownLit = -1;
   private shownNotice = '';
   private shownBanner = '';
   private shownSquad = '';
+  private shownClock = '';
 
   constructor(
     private readonly gun: GunView | null,
@@ -78,6 +96,7 @@ export class Hud {
       <button class="round-button pause" data-id="pause" type="button" aria-label="พัก">${ICONS.pause}</button>
       <div class="self" role="img" hidden><span class="self-count">${ICONS.heart}<strong></strong></span><div class="self-life"><span>เลือดคุณ</span><div class="self-bar"><b></b><i></i></div></div></div>
       <ul class="squad" hidden></ul>
+      <div class="clock" hidden><p class="ours"><strong></strong><span></span></p><time role="timer"></time><p class="theirs"><strong></strong><span></span></p></div>
       <p class="score" hidden><strong></strong><span></span></p>
       <div class="ammo" role="img">
         <span class="ammo-count">${ICONS.bolt}<strong></strong></span>
@@ -114,6 +133,7 @@ export class Hud {
     this.banner = get('.banner');
     this.self = get('.self');
     this.squad = get('.squad');
+    this.clock = get('.clock');
   }
 
   /** ใส่ภาพ 3D ไว้เหนือวิดีโอ แต่ใต้หลอดเลือดและลำแสง */
@@ -127,9 +147,9 @@ export class Hud {
     this.score.querySelector('span')!.textContent = detail;
   }
 
-  /** เลือดของเรา และของทุกคนในห้อง */
-  setHealth(hp: number, squad: readonly SquadMate[]): void {
-    const key = JSON.stringify([hp, squad]);
+  /** เลือดของเรา และของทุกคนในห้อง safe: เพิ่งเกิดใหม่ ยังยิงไม่เข้า */
+  setHealth(hp: number, squad: readonly SquadMate[], safe = false): void {
+    const key = JSON.stringify([hp, squad, safe]);
     if (key === this.shownSquad) return;
     this.shownSquad = key;
     const { maxHp } = CONFIG.damage;
@@ -138,6 +158,8 @@ export class Hud {
     this.self.hidden = false;
     this.self.classList.toggle('low', hp <= maxHp * 0.34);
     this.self.setAttribute('aria-label', `เลือดของคุณ ${hp}`);
+    this.self.classList.toggle('safe', safe);
+    this.self.querySelector('.self-life span')!.textContent = safe ? 'กันยิงอยู่' : 'เลือดคุณ';
     const count = this.self.querySelector('strong')!;
     const lost = Number(count.textContent) > hp;
     count.textContent = String(hp);
@@ -147,17 +169,39 @@ export class Hud {
     this.squad.replaceChildren(
       ...squad.map((mate) => {
         const row = document.createElement('li');
-        row.classList.toggle('out', mate.hp <= 0);
+        row.classList.toggle('out', mate.hp <= 0 && !mate.returning);
+        row.classList.toggle('ally', mate.ally);
         row.style.setProperty('--hp', String(mate.hp / maxHp));
         row.style.setProperty('--seat', mate.color);
         const name = document.createElement('span');
         name.textContent = mate.name;
         const state = document.createElement('b');
-        state.textContent = mate.hp <= 0 ? 'ออก' : mate.online ? String(mate.hp) : 'หลุด';
+        state.textContent = !mate.online ? 'หลุด' : mate.hp > 0 ? String(mate.hp) : mate.returning ? 'รอเกิด' : 'ออก';
+        if (mate.kills !== null) {
+          const kills = document.createElement('em');
+          kills.textContent = String(mate.kills);
+          kills.setAttribute('aria-label', `เก็บได้ ${mate.kills}`);
+          row.append(kills);
+        }
         row.append(name, state);
         return row;
       }),
     );
+  }
+
+  setClock(clock: Clock | null): void {
+    const key = JSON.stringify(clock);
+    if (key === this.shownClock) return;
+    this.shownClock = key;
+    this.root.classList.toggle('timed', clock !== null);
+    this.clock.hidden = clock === null;
+    if (!clock) return;
+    this.clock.classList.toggle('urgent', clock.urgent);
+    this.clock.querySelector('time')!.textContent = clock.left;
+    for (const [side, [label, kills]] of [['ours', clock.ours], ['theirs', clock.theirs]] as const) {
+      this.clock.querySelector(`.${side} strong`)!.textContent = String(kills);
+      this.clock.querySelector(`.${side} span`)!.textContent = label;
+    }
   }
 
   /** ตัวใหญ่กลางจอ: นับถอยหลังและผลแพ้ชนะ ส่งว่างเพื่อซ่อน */

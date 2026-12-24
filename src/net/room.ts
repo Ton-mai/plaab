@@ -5,6 +5,7 @@ import { Match, type JoinRefusal, type MatchEvent, type Phase, type Snapshot } f
 import { parseToGuest, parseToHost, PROTOCOL, type ToGuest, type ToHost } from '../core/messages';
 import { newRoomCode } from '../core/room-code';
 import type { Sense } from '../core/recognizer';
+import { DEFAULT_RULES, type Rules, type Team } from '../core/rules';
 import type { Zone } from '../core/shooting';
 
 export type JoinProblem = JoinRefusal | 'version' | 'not-found' | 'network' | 'unsupported';
@@ -34,8 +35,8 @@ export interface Room {
   readonly isHost: boolean;
   readonly me: number;
   readonly state: Snapshot;
-  /** เวลาเริ่มยิง ตามนาฬิกาเครื่องนี้ */
-  readonly startsAt: number;
+  /** ได้สถานะนี้มาตอนไหน ตามนาฬิกาเครื่องนี้ บวกกับเวลาที่เหลือในสถานะแล้วเป็นเวลาจริง */
+  readonly stateAt: number;
   /** false คือหลุดอยู่ กำลังต่อใหม่ */
   readonly connected: boolean;
   listener: RoomListener | null;
@@ -43,12 +44,18 @@ export interface Room {
   setCompass(works: boolean): void;
   /** เลือกปืน ได้เฉพาะตอนอยู่ในห้องรอ */
   setGun(gun: GunId): void;
+  /** ย้ายทีม ได้เฉพาะตอนอยู่ในห้องรอ */
+  setTeam(team: Team): void;
+  /** ใช้ได้เฉพาะเจ้าของห้อง */
+  setRules(rules: Rules): void;
   tellSense(sense: Sense): void;
   start(): void;
   fire(shot: number, target: number | null, zone: Zone): void;
   /** นัดที่ยิงไปแล้วเพิ่งรู้ว่าโดนใคร */
   claim(shot: number, target: number, zone: Zone): void;
   reload(): void;
+  /** ยิงโดนกล่องยา */
+  heal(): void;
   /** เครื่องนี้ทำขั้นนั้นเสร็จแล้ว */
   ready(phase: Phase): void;
   leave(): void;
@@ -106,7 +113,7 @@ class HostRoom implements Room {
   readonly me: number;
   listener: RoomListener | null = null;
   state: Snapshot;
-  startsAt = 0;
+  stateAt = 0;
 
   private readonly match = new Match();
   private readonly guests = new Map<number, { conn: DataConnection; heardAt: number }>();
@@ -136,6 +143,16 @@ class HostRoom implements Room {
     this.publish();
   }
 
+  setTeam(team: Team): void {
+    this.match.setTeam(this.me, team);
+    this.publish();
+  }
+
+  setRules(rules: Rules): void {
+    this.match.setRules(rules);
+    this.publish();
+  }
+
   tellSense(sense: Sense): void {
     this.broadcast({ type: 'sense', id: this.me, sense });
   }
@@ -156,6 +173,11 @@ class HostRoom implements Room {
 
   reload(): void {
     this.match.reload(this.me, performance.now());
+  }
+
+  heal(): void {
+    this.match.heal(this.me, performance.now());
+    this.publish();
   }
 
   ready(phase: Phase): void {
@@ -212,6 +234,9 @@ class HostRoom implements Room {
       case 'gun':
         this.match.setGun(id, message.gun);
         break;
+      case 'team':
+        this.match.setTeam(id, message.team);
+        break;
       case 'sense':
         // ส่งต่อทันที ไม่ต้องส่งสถานะห้องตาม
         for (const [other, { conn: to }] of this.guests) if (other !== id) send(to, { type: 'sense', id, sense: message.sense });
@@ -226,6 +251,9 @@ class HostRoom implements Room {
       case 'reload':
         this.match.reload(id, now);
         return;
+      case 'heal':
+        this.match.heal(id, now);
+        break;
       case 'ready':
         this.match.ready(id, message.phase, now);
         break;
@@ -261,13 +289,15 @@ class HostRoom implements Room {
     const now = performance.now();
     this.lastBeat = now;
     this.state = this.match.snapshot(now);
-    this.startsAt = now + this.state.startsInMs;
+    this.stateAt = now;
     const events = this.match.takeEvents();
     for (const event of events) {
-      if (event.type === 'rejected') {
-        const guest = this.guests.get(event.by);
-        if (guest) send(guest.conn, { type: 'event', event });
-      } else this.broadcast({ type: 'event', event });
+      if (event.type === 'shot') {
+        this.broadcast({ type: 'event', event });
+        continue;
+      }
+      const guest = this.guests.get(event.by);
+      if (guest) send(guest.conn, { type: 'event', event });
     }
     this.broadcast({ type: 'state', state: this.state });
     for (const event of events) if (event.type === 'shot' || event.by === this.me) this.listener?.event(event);
@@ -319,8 +349,8 @@ class GuestRoom implements Room {
   me = 0;
   connected = false;
   listener: RoomListener | null = null;
-  state: Snapshot = { phase: 'lobby', startsInMs: 0, round: 0, winner: null, players: [] };
-  startsAt = 0;
+  state: Snapshot = { phase: 'lobby', rules: DEFAULT_RULES, startsInMs: 0, endsInMs: 0, round: 0, winners: null, teamKills: [0, 0], players: [] };
+  stateAt = 0;
 
   private readonly token: string;
   private conn: DataConnection | null = null;
@@ -401,6 +431,12 @@ class GuestRoom implements Room {
     this.tell({ type: 'gun', gun });
   }
 
+  setTeam(team: Team): void {
+    this.tell({ type: 'team', team });
+  }
+
+  setRules(): void {}
+
   tellSense(sense: Sense): void {
     this.tell({ type: 'sense', sense });
   }
@@ -419,6 +455,10 @@ class GuestRoom implements Room {
     this.tell({ type: 'reload' });
   }
 
+  heal(): void {
+    this.tell({ type: 'heal' });
+  }
+
   ready(phase: Phase): void {
     this.tell({ type: 'ready', phase });
   }
@@ -432,7 +472,7 @@ class GuestRoom implements Room {
   private receive(message: ToGuest): void {
     if (message.type === 'state') {
       this.state = message.state;
-      this.startsAt = performance.now() + message.state.startsInMs;
+      this.stateAt = performance.now();
       this.listener?.changed();
     } else if (message.type === 'event') this.listener?.event(message.event);
     else if (message.type === 'sense') this.listener?.sense(message.id, message.sense);

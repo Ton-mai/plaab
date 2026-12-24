@@ -1,6 +1,7 @@
 import { CONFIG } from './config';
 import { isGun, type GunId } from './core/guns';
 import { cleanName } from './core/match';
+import { DEFAULT_RULES, isMinutes, type Rules } from './core/rules';
 
 /** ค่าที่ผู้เล่นเลือกเอง จำไว้ในเครื่องนี้เท่านั้น (ค่าปรับสมดุลเกมอยู่ใน config.ts) */
 export const SKINS = {
@@ -31,10 +32,12 @@ export interface Settings {
   camera: number;
   /** ชื่อที่ใช้ในห้อง */
   name: string;
+  /** กติกาที่ใช้ล่าสุดตอนเป็นเจ้าของห้อง */
+  rules: Rules;
 }
 
 const KEY = 'plaab.settings';
-const DEFAULTS: Settings = { gun: 'rifle', skin: 'white', sound: true, vibrate: true, debug: false, camera: 1080, name: '' };
+const DEFAULTS: Settings = { gun: 'rifle', skin: 'white', sound: true, vibrate: true, debug: false, camera: 1080, name: '', rules: DEFAULT_RULES };
 
 export function parseSettings(raw: string | null): Settings {
   let saved: Partial<Record<keyof Settings, unknown>> = {};
@@ -56,7 +59,13 @@ export function parseSettings(raw: string | null): Settings {
     debug: flag('debug'),
     camera: CONFIG.camera.sizes.some(([, height]) => height === saved.camera) ? (saved.camera as number) : DEFAULTS.camera,
     name: typeof saved.name === 'string' ? cleanName(saved.name) : DEFAULTS.name,
+    rules: parseRules(saved.rules),
   };
+}
+
+function parseRules(raw: unknown): Rules {
+  const { minutes, teams } = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<Record<keyof Rules, unknown>>;
+  return { minutes: isMinutes(minutes) ? minutes : DEFAULTS.rules.minutes, teams: typeof teams === 'boolean' ? teams : DEFAULTS.rules.teams };
 }
 
 function read(): string | null {

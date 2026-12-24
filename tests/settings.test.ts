@@ -3,15 +3,16 @@ import { CONFIG } from '../src/config';
 import { CAMERA_NAMES, cameraChoices, parseSettings } from '../src/settings';
 
 describe('parseSettings', () => {
-  const defaults = { gun: 'rifle', skin: 'white', sound: true, vibrate: true, debug: false, camera: 1080, name: '' };
+  const defaults = { gun: 'rifle', skin: 'white', sound: true, vibrate: true, debug: false, camera: 1080, name: '', rules: { minutes: 3, teams: false } };
   it('ว่าง เสีย หรือผิดชนิด ใช้ค่าเริ่มต้น', () => {
-    for (const raw of [null, '', '{oops', 'null', '[]', '{"skin":"toString","sound":"yes"}', '{"camera":999}', '{"camera":"2160"}', '{"gun":"bazooka"}']) {
+    for (const raw of [null, '', '{oops', 'null', '[]', '{"skin":"toString","sound":"yes"}', '{"camera":999}', '{"camera":"2160"}', '{"gun":"bazooka"}', '{"rules":7}', '{"rules":{"minutes":99,"teams":"yes"}}']) {
       expect(parseSettings(raw)).toEqual(defaults);
     }
   });
   it('อ่านค่าที่บันทึกไว้', () => {
     expect(parseSettings('{"skin":"black","sound":false}')).toEqual({ ...defaults, skin: 'black', sound: false });
     expect(parseSettings('{"camera":2160,"gun":"sniper"}')).toMatchObject({ camera: 2160, gun: 'sniper' });
+    expect(parseSettings('{"rules":{"minutes":0,"teams":true}}').rules).toEqual({ minutes: 0, teams: true });
   });
   it('เลือกความชัดกล้องได้ทุกขั้น iPhone ไม่มี 4K', () => {
     expect(cameraChoices('Android')).toEqual([720, 1080, 1440, 2160]);

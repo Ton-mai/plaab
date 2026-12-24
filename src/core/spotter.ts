@@ -89,6 +89,17 @@ export class Spotter {
     return { yaw: turnBetween(last.sense.yaw + shift.shift, 0), sure: shift.sure };
   }
 
+  /**
+   * คนที่ยิงโดนเราอยู่ทางไหน นับจากศูนย์ของเรา null คือบอกไม่ได้
+   * เขาเล็งมาหาเรา เราจึงมองไปหาเขาในทิศตรงข้ามกับที่เครื่องเขาหันตอนเหนี่ยวไก
+   */
+  attackerAt(id: number, firedAt: number, now: number): number | null {
+    const yaw = this.recall(id, firedAt)?.yaw ?? null;
+    const shift = this.recognizer.shiftOf(id);
+    if (yaw !== null && shift && shift.sure >= CONFIG.recognition.shiftSure) return turnBetween(yaw + shift.shift + Math.PI, 0);
+    return this.recognizer.placeOf(id, now);
+  }
+
   /** รู้ทิศของเพื่อนคนไหนแล้วบ้างไหม */
   get oriented(): boolean {
     return this.ids.some((id) => (this.recognizer.shiftOf(id)?.sure ?? 0) >= CONFIG.recognition.shiftSure);

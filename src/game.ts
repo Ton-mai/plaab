@@ -230,6 +230,11 @@ export class Game {
     this.weapon.sync(ammo);
   }
 
+  /** เกิดใหม่ */
+  refill(): void {
+    this.weapon.refill();
+  }
+
   private reload(): void {
     const missing = this.spec.magazine - this.weapon.ammo;
     if (!this.running || !this.weapon.reload(performance.now())) return;

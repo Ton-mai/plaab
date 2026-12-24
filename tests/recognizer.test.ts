@@ -251,6 +251,15 @@ describe('จากภาพถึงชื่อคน', () => {
     const [seen] = spotter.report(20 * RAD, eye, null, 1500).sees;
     expect(seen!.bearing / RAD).toBeCloseTo(0.7, 0);
     expect(spotter.report(null, eye, null, 1500 + CONFIG.recognition.staleMs).sees).toEqual([]);
+    // 7 ยิงเรา: เขาหันมา 180 องศา เขาจึงอยู่ทาง 0 องศาของเรา แม้หลังยิงแล้วจะหันไปทางอื่น
+    expect(spotter.attackerAt(7, 1400, 1500)! / RAD).toBeCloseTo(0, -1);
+    for (const t of [1700, 1800, 1900]) spotter.hear(7, sense(90), t);
+    expect(spotter.attackerAt(7, 1400, 1900)! / RAD).toBeCloseTo(0, -1);
+    expect(spotter.attackerAt(7, 1840, 1900)! / RAD).toBeCloseTo(-90, -1);
+    // เขาก้มเครื่องอยู่ ใช้ที่ที่เพิ่งเห็นเขาแทน แล้วลืมเมื่อนานเกินไป
+    spotter.hear(7, { ...sense(0), yaw: null }, 4000);
+    expect(spotter.attackerAt(7, 3950, 4000)! / RAD).toBeCloseTo(0.7, 0);
+    expect(spotter.attackerAt(7, 9000, 9000)).toBeNull();
   });
   it('เราก้มเครื่องอยู่ บอกไม่ได้ว่าเป็นใคร', () => {
     const spotter = new Spotter([7, 8]);

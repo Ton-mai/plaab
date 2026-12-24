@@ -21,6 +21,8 @@ export interface OverlayTarget {
   aimed: boolean;
   /** 0-1 เวลาที่เหลือก่อนกลับมาเล่น มีค่าเฉพาะตอนเลือดหมด */
   reviving: number | null;
+  /** บอกแทนตัวเลขเลือด เช่น ทีมเรา */
+  note?: string | undefined;
 }
 
 export interface Popup {
@@ -42,6 +44,8 @@ export class Overlay {
   private readonly ctx: CanvasRenderingContext2D;
   width = 0;
   height = 0;
+  /** หลอดเลือดและชื่อไม่ขึ้นไปสูงกว่านี้ จะได้ไม่จมอยู่หลังแถบบนจอ */
+  headroom = 40;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
@@ -75,7 +79,7 @@ export class Overlay {
     const top = t.head ?? t.body;
     if (!top) return;
     if (t.unsure) {
-      this.label('?', top.x + top.width / 2, Math.max(40, top.y - 12), 'center', 22);
+      this.label('?', top.x + top.width / 2, Math.max(this.headroom, top.y - 12), 'center', 22);
       return;
     }
     const out = t.reviving !== null;
@@ -84,7 +88,7 @@ export class Overlay {
       top.y - 22,
       (t.body ?? top).width,
       t.reviving ?? t.hp / CONFIG.damage.maxHp,
-      [t.name, out ? 'ออก' : String(t.hp)].filter(Boolean).join('  '),
+      [t.name, t.note ?? (out ? 'ออก' : String(t.hp))].filter(Boolean).join('  '),
     );
   }
 
@@ -104,7 +108,7 @@ export class Overlay {
     const [height, lean, gap] = [9, 4, 2];
     const width = Math.min(150, Math.max(64, targetWidth));
     const x = clamp(centreX - width / 2, 20, this.width - width - 20);
-    const y = Math.max(40, top);
+    const y = Math.max(this.headroom, top);
     const bar = (from: number, to: number, fill: string, grow = 0) => {
       ctx.fillStyle = fill;
       ctx.beginPath();
@@ -127,10 +131,11 @@ export class Overlay {
     this.label(text, x + width / 2 + lean / 2, y - 8, 'center', 15);
   }
 
-  /** ลูกศรรอบเป้า ชี้ไปหาเป้าหมายที่อยู่นอกจอ มุมวัดตามเข็มจากทางขวา */
-  pointer(angle: number): void {
+  /** ลูกศรรอบเป้า ชี้ไปหาเป้าหมายที่อยู่นอกจอ มุมวัดตามเข็มจากทางขวา ใส่รูปแล้วรูปอยู่หลังลูกศร */
+  pointer(angle: number, color: string = COLORS.accent, image?: HTMLImageElement): void {
     const { ctx } = this;
     const radius = Math.min(this.width, this.height) * 0.33;
+    if (image) this.sprite(image, { x: this.centre.x + Math.cos(angle) * (radius - 38), y: this.centre.y + Math.sin(angle) * (radius - 38) }, 62, 0);
     ctx.save();
     ctx.translate(this.centre.x + Math.cos(angle) * radius, this.centre.y + Math.sin(angle) * radius);
     ctx.rotate(angle);
@@ -139,9 +144,64 @@ export class Overlay {
     ctx.strokeStyle = COLORS.ink;
     ctx.lineWidth = 7;
     ctx.stroke(arrow);
-    ctx.fillStyle = COLORS.accent;
+    ctx.fillStyle = color;
     ctx.fill(arrow);
     ctx.restore();
+  }
+
+  /** ภาพนิ่งวางกลางจุดนั้น roll คือเอียงตามเข็มกี่เรเดียน */
+  sprite(image: HTMLImageElement, at: Point, width: number, roll: number): void {
+    if (!image.complete || image.naturalWidth === 0) return;
+    const { ctx } = this;
+    const height = (width * image.naturalHeight) / image.naturalWidth;
+    ctx.save();
+    ctx.translate(at.x, at.y);
+    ctx.rotate(roll);
+    ctx.drawImage(image, -width / 2, -height / 2, width, height);
+    ctx.restore();
+  }
+
+  /**
+   * โดนยิงจากทางไหน: แถบโค้งใกล้ขอบจอ ข้างหน้าอยู่บน ข้างหลังอยู่ล่าง
+   * @param turn ต้องหันไปทางซ้ายอีกกี่เรเดียนจึงจะเจอคนยิง
+   */
+  threat(turn: number, strength: number): void {
+    const { ctx } = this;
+    const [x, y] = [this.width * 0.28, this.height * 0.31];
+    const half = 0.6;
+    /** จุดบนวงรีรอบเป้า เลื่อนออกนอกวงกี่พิกเซล */
+    const edge = (angle: number, out: number) => {
+      const [dx, dy] = [-Math.sin(angle) * x, -Math.cos(angle) * y];
+      const k = 1 + out / Math.hypot(dx, dy);
+      return [this.centre.x + dx * k, this.centre.y + dy * k] as const;
+    };
+    const band = new Path2D();
+    const steps = 20;
+    // หนาตรงกลาง เรียวไปหาปลาย
+    for (let i = 0; i <= steps; i++) band.lineTo(...edge(turn - half + (2 * half * i) / steps, 0));
+    for (let i = steps; i >= 0; i--) {
+      const along = (2 * i) / steps - 1;
+      band.lineTo(...edge(turn + half * along, -13 * (1 - along * along)));
+    }
+    band.closePath();
+    // หัวลูกศรชี้ออกไปหาคนยิง
+    const tip = new Path2D();
+    const [cx, cy] = edge(turn, 9);
+    const away = Math.atan2(cy - this.centre.y, cx - this.centre.x);
+    for (const [along, aside] of [[0, -14], [17, 0], [0, 14]] as const) {
+      tip.lineTo(cx + Math.cos(away) * along - Math.sin(away) * aside, cy + Math.sin(away) * along + Math.cos(away) * aside);
+    }
+    tip.closePath();
+    ctx.globalAlpha = strength;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = COLORS.ink;
+    ctx.lineWidth = 6;
+    ctx.fillStyle = COLORS.accent;
+    for (const path of [band, tip]) {
+      ctx.stroke(path);
+      ctx.fill(path);
+    }
+    ctx.globalAlpha = 1;
   }
 
   private corners(r: Rect, color: string): void {
@@ -240,7 +300,7 @@ export class Overlay {
     ctx.globalAlpha = 1;
   }
 
-  private label(text: string, x: number, y: number, align: CanvasTextAlign, size: number, color: string = COLORS.white): void {
+  label(text: string, x: number, y: number, align: CanvasTextAlign, size: number, color: string = COLORS.white): void {
     const { ctx } = this;
     ctx.font = `700 ${size}px ${FONT}`;
     ctx.textAlign = align;

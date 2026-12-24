@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { buildDrone, DRONE_COLORS } from '../drone/model';
 import type { GunView } from '../gun/view';
 import { buildFigure } from '../three/figure';
+import { buildFirstAid } from '../three/first-aid';
 
 export type ModePicture = 'practice' | 'drones' | 'rooms';
 
@@ -11,6 +12,12 @@ export const SEATS = [
   { color: '#ff4d0d', light: '#ffffff' },
   { color: '#3a3f45', light: '#ff5314' },
   { color: '#8b939b', light: '#ffffff' },
+] as const;
+
+/** สองทีม ใช้สีของที่นั่งไหน */
+export const TEAMS = [
+  { name: 'ทีมส้ม', seat: 1 },
+  { name: 'ทีมดำ', seat: 2 },
 ] as const;
 
 const players: string[] = [];
@@ -24,6 +31,23 @@ export function playerPicture(gun: GunView | null, seat: number): string | null 
     figure.rotation.y = -0.3;
     return gun.photo(new THREE.Group().add(figure), [0, 0.42, 2.2], [0, 0.4, 0]);
   })());
+}
+
+/** เครื่องที่แสดง 3D ไม่ได้ ใช้ภาพนี้แทน */
+const PLAIN_KIT = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><path fill="#f1f3f5" stroke="#15181b" stroke-width="8" d="M80 30h170v110l-30 30H50V60z"/><path fill="#ff4d0d" d="M105 55h90v90h-90z"/><path fill="#fff" d="M140 68h20v22h22v20h-22v22h-20v-22h-22V90h22z"/></svg>')}`;
+
+let kit: { image: HTMLImageElement; fill: number } | null = null;
+
+/** ภาพกล่องยา fill คือกล่องกว้างกี่ส่วนของภาพ */
+export function kitPicture(gun: GunView | null): { image: HTMLImageElement; fill: number } {
+  if (kit) return kit;
+  const image = new Image();
+  if (gun) {
+    const model = buildFirstAid();
+    model.rotation.set(0.16, -0.42, 0);
+    image.src = gun.photo(new THREE.Group().add(model), [0, 0.05, 2.35], [0, 0.04, 0]);
+  } else image.src = PLAIN_KIT;
+  return (kit = { image, fill: gun ? 0.6 : 0.67 });
 }
 
 let cached: Record<ModePicture, string> | null = null;

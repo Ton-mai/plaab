@@ -552,23 +552,56 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   background: #ffffff8c;
 }
 .seat.empty .icon { width: 34px; height: 34px; }
-.lobby-foot {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(180px, 27%);
-  align-items: stretch;
-  gap: 10px;
-}
+.lobby-foot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.lobby-rules { display: flex; align-items: stretch; gap: 8px; }
+/* ตัวเลือกติดกันเป็นแถบเดียว */
+.segments { --cut: 10px; display: flex; gap: 2px; min-width: 0; padding: 0; border: 0; clip-path: var(--chamfer); background: #aeb6bd; }
+.segments legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.segments label { position: relative; }
+.segments input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.segments:disabled input { cursor: default; }
+.segments span { display: grid; place-items: center; height: 44px; padding: 0 16px; font-weight: 600; white-space: nowrap; background: linear-gradient(#fff, #e6eaed); }
+.segments:disabled span { color: #6a747d; }
+.segments input:checked + span { color: #fff; background: linear-gradient(var(--accent), var(--accent)) 0 100% / 100% 4px no-repeat, linear-gradient(#343a40, var(--ink)); }
+.segments input:focus-visible + span { box-shadow: inset 0 0 0 3px var(--accent); }
+.seat-swap { position: absolute; left: 0; top: 0; --cut: 10px; padding: 2px 18px 4px 14px; font-size: 0.95rem; }
 .lobby-status {
   --cut: 10px;
+  flex: 1;
+  min-width: 0;
   display: grid;
   align-items: center;
-  padding: 4px 16px;
+  padding: 2px 16px;
   font-size: 0.95rem;
   font-weight: 500;
-  line-height: 1.35;
+  line-height: 1.3;
   clip-path: var(--chamfer);
   background: linear-gradient(var(--accent), var(--accent)) 100% 0 / 18px 3px no-repeat, linear-gradient(#ffffff, #f1f3f5);
 }
+
+/* ---- สรุปผล ---- */
+
+.screen-results { align-content: center; gap: 12px; }
+.results-head,
+.screen-results > .panel { width: 100%; max-width: 960px; margin-inline: auto; }
+.results-head { display: flex; align-items: center; gap: 12px; }
+.results-head h1 { --cut: 12px; min-height: 52px; padding: 2px 26px; clip-path: var(--chamfer); background: linear-gradient(#fff, #e6eaed); }
+.results-head .main-button { margin-left: auto; }
+.team-score { --cut: 10px; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 20px; color: #fff; background: linear-gradient(#343a40, var(--ink)); clip-path: var(--chamfer); }
+.team-score b { font-weight: 500; }
+.team-score strong { font-size: 1.7rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.team-score i { font-style: normal; font-size: 0.9rem; color: #c4cad0; }
+.screen-results .panel { padding: 12px 24px 14px; }
+.screen-results table { width: 100%; border-collapse: collapse; }
+.screen-results :is(th, td) { padding: 6px 10px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.screen-results thead th { padding-block: 2px 6px; font-size: 0.9rem; font-weight: 500; color: var(--sub); white-space: nowrap; }
+.screen-results :is(th, td):first-child { padding-left: 20px; text-align: left; }
+.screen-results tbody tr { border-top: 1px solid var(--line); background: linear-gradient(var(--seat), var(--seat)) 0 50% / 7px calc(100% - 14px) no-repeat; }
+.screen-results tbody td { font-size: 1.2rem; }
+.screen-results tbody td:nth-child(2) { font-size: 1.6rem; font-weight: 700; line-height: 1.2; }
+.screen-results tbody th b { display: block; font-size: 1.12rem; line-height: 1.35; }
+.screen-results tbody th span { display: block; font-size: 0.88rem; font-weight: 500; line-height: 1.35; color: var(--sub); }
+.screen-results .me b { color: #c93a03; }
 
 /* ---- โหลด ---- */
 
@@ -727,6 +760,34 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 .self.low .self-count { background: var(--alarm); }
 .self.low .self-count svg { color: #fff; }
 .self.low .self-bar i { background: linear-gradient(#ff7a40, var(--accent)); }
+.self.safe { background: linear-gradient(var(--accent), var(--accent)) 0 100% / 100% 4px no-repeat, #fff; }
+.self.safe .self-count { background: #d23f04; }
+.self.safe .self-count svg { color: #fff; }
+.self.safe .self-life span { color: #c93a03; }
+
+/* เวลาและแต้ม กลางจอด้านบน */
+.clock {
+  --cut: 12px;
+  position: absolute;
+  left: 50%;
+  top: var(--safe-t);
+  display: flex;
+  height: 48px;
+  transform: translateX(-50%);
+  clip-path: var(--chamfer);
+  color: #fff;
+  background: var(--ink);
+  pointer-events: none;
+}
+.clock p { display: grid; align-content: center; justify-items: center; min-width: 46px; max-width: 64px; padding: 0 8px; }
+.clock p strong { font-size: 1.35rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.clock p span { max-width: 100%; overflow: hidden; font-size: 0.72rem; font-weight: 500; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.clock .ours { background: linear-gradient(#ff6a2b, var(--accent) 55%, #dd4004); }
+.clock time { display: grid; place-items: center; min-width: 74px; padding: 0 10px; font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); background: rgb(255 255 255 / 0.95); }
+.clock.urgent time { color: #fff; background: var(--alarm); }
+.timed .self-bar { width: clamp(64px, 10vw, 150px); }
+.timed .notice { top: calc(var(--safe-t) + 56px); }
+
 .in-room .debug { top: calc(var(--safe-t) + 56px); left: var(--safe-l); }
 
 /* คนอื่นในห้อง ใต้กระสุน */
@@ -746,7 +807,7 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  padding: 1px 10px 4px 16px;
+  padding: 1px 10px 4px 14px;
   font-size: 0.92rem;
   font-weight: 500;
   color: #fff;
@@ -756,7 +817,9 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
     linear-gradient(90deg, #fff calc(var(--hp) * 100%), #0000 0) 7px 100% / calc(100% - 7px) 3px no-repeat,
     rgb(21 24 27 / 0.76);
 }
-.squad span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.squad span { margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.squad em { min-width: 1.1em; font-style: normal; font-weight: 700; text-align: center; color: #ff7a40; font-variant-numeric: tabular-nums; }
+.squad .ally span::after { content: ' ทีมเรา'; font-size: 0.8rem; color: #c4cad0; }
 .squad .out { opacity: 0.6; }
 .squad .out span { text-decoration: line-through; }
 
@@ -908,7 +971,16 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   .entry-ways { grid-template-columns: 1fr; }
   .entry-ways > * + * { padding-left: 0; margin-left: 0; border-left: 0; border-top: 1px solid var(--line); }
   .screen-lobby { height: auto; }
-  .lobby-foot { grid-template-columns: minmax(0, 1fr); }
+  .lobby-rules { flex-wrap: wrap; }
+  .segments,
+  .segments label { flex: 1 1 auto; }
+  .segments span { padding: 0 8px; }
+  .lobby-status { flex-basis: 100%; min-height: 48px; }
+  .results-head { flex-wrap: wrap; }
+  .results-head .main-button { width: 100%; }
+  .screen-results .panel { padding-inline: 12px; }
+  .screen-results :is(th, td) { padding-inline: 4px; }
+  .screen-results thead th { white-space: normal; }
   .lobby-head { flex-wrap: wrap; }
   .lobby-head .main-button { width: 100%; }
   .seats { grid-template-columns: 1fr 1fr; max-height: none; }
@@ -936,6 +1008,20 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   60%, to { transform: rotate(-90deg); }
 }
 
+/* จอแคบ แถวบนมีที่ไม่พอสำหรับหลอดเลือดกับนาฬิกา */
+@media (max-width: 760px) {
+  .timed .self-life,
+  .timed .rounds { display: none; }
+  .timed .self-count,
+  .timed .ammo-count { clip-path: none; padding-inline: 10px 16px; }
+}
+
+/* จอแนวนอนที่เล็กมาก เช่น iPhone SE รุ่นแรก */
+@media (max-width: 640px) and (orientation: landscape) {
+  .segments span { padding: 0 9px; font-size: 0.92rem; }
+  .lobby-status { padding-inline: 10px; font-size: 0.8rem; }
+}
+
 /* มือถือแนวนอนจอเตี้ย รวมถึง iPhone ที่ยังมีแถบ Safari */
 @media (orientation: landscape) and (max-height: 420px) {
   .screen-safety,
@@ -956,7 +1042,11 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   .screen-modes { height: 100%; }
   .entry-ways p { display: none; }
   .screen-entry { gap: 6px; }
-  .screen-lobby { gap: 6px; min-height: 320px; }
+  .screen-lobby { gap: 6px; min-height: 325px; }
+  .lobby-foot { gap: 6px; }
+  .segments span { height: 40px; }
+  .screen-results { gap: 6px; }
+  .screen-results :is(th, td) { padding-block: 3px; }
   .mode-text { padding-block: 7px 9px; }
   .gun-info h1 { font-size: 1.5rem; }
   .gun-card img { height: 32px; }

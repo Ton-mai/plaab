@@ -1,13 +1,14 @@
 import { CONFIG } from '../config';
 import { GUNS, type GunId } from '../core/guns';
 import { startProblem } from '../core/match';
+import type { Rules, Team } from '../core/rules';
 import { CODE_LENGTH, cleanCode } from '../core/room-code';
 import type { GunView } from '../gun/view';
 import type { JoinProblem, Room } from '../net/room';
 import { ICONS, TICKS } from './art';
 import { gunPicture, gunStrip } from './gun-strip';
 import { settings } from '../settings';
-import { playerPicture } from './pictures';
+import { playerPicture, TEAMS } from './pictures';
 import { button, on, screen } from './screens';
 
 // ---- สร้างหรือเข้าห้อง ----
@@ -103,6 +104,9 @@ export const JOIN_HELP: Record<JoinProblem, string> = {
 export interface LobbyActions {
   start: () => void;
   pick: (id: GunId) => void;
+  /** เจ้าของห้องเปลี่ยนกติกา */
+  rules: (change: Partial<Rules>) => void;
+  team: (team: Team) => void;
   share: () => Promise<string>;
   leave: () => void;
 }
@@ -111,6 +115,12 @@ export interface LobbyScreen {
   el: HTMLElement;
   update(): void;
 }
+
+/** แถวตัวเลือก คนที่ไม่ใช่เจ้าของห้องเห็นแต่กดไม่ได้ */
+const segments = (name: string, legend: string, options: readonly (readonly [value: string, label: string])[], locked: boolean) =>
+  `<fieldset class="segments"${locked ? ' disabled' : ''}><legend>${legend}</legend>${options
+    .map(([value, label]) => `<label><input type="radio" name="${name}" value="${value}" /><span>${label}</span></label>`)
+    .join('')}</fieldset>`;
 
 export function lobbyScreen(gun: GunView | null, room: Room, actions: LobbyActions): LobbyScreen {
   const el = screen(
@@ -122,9 +132,19 @@ export function lobbyScreen(gun: GunView | null, room: Room, actions: LobbyActio
        ${room.isHost ? '<button class="main-button" data-id="start" type="button">เริ่มเกม</button>' : ''}
      </header>
      <ul class="seats"></ul>
-     <footer class="lobby-foot"><p class="lobby-status" role="status"></p></footer>`,
+     <footer class="lobby-foot">
+       <div class="lobby-rules">
+         ${segments('minutes', 'เวลาเล่น', CONFIG.room.minutes.map((m) => [String(m), m ? `${m} นาที` : 'ชีวิตเดียว']), !room.isHost)}
+         ${segments('teams', 'แบ่งฝั่ง', [['0', 'เดี่ยว'], ['1', 'ทีม']], !room.isHost)}
+         <p class="lobby-status" role="status"></p>
+       </div>
+     </footer>`,
   );
-  el.querySelector('.lobby-foot')!.prepend(gunStrip(settings.gun, settings.skin, actions.pick).el);
+  el.querySelector('.lobby-foot')!.append(gunStrip(settings.gun, settings.skin, actions.pick).el);
+  el.querySelector('.lobby-rules')!.addEventListener('change', (e) => {
+    const { name, value } = e.target as HTMLInputElement;
+    actions.rules(name === 'minutes' ? { minutes: Number(value) } : { teams: value === '1' });
+  });
   on(el, 'leave', actions.leave);
   if (room.isHost) on(el, 'start', actions.start);
   on(el, 'share', () => void actions.share().then((text) => (button(el, 'share').querySelector('span')!.textContent = text)));
@@ -140,31 +160,43 @@ export function lobbyScreen(gun: GunView | null, room: Room, actions: LobbyActio
       item.innerHTML = `${ICONS.person}<span>รอเพื่อน</span>`;
       return item;
     }
-    const { winner } = room.state;
+    const { winners, rules } = room.state;
+    const won = winners?.includes(player.id) ?? false;
     item.className = 'seat';
     item.classList.toggle('offline', !player.online);
-    const picture = playerPicture(gun, index);
+    const picture = playerPicture(gun, rules.teams ? TEAMS[player.team].seat : index);
     item.innerHTML = `<span class="seat-picture">${picture ? `<img src="${picture}" alt="" />` : ''}</span><img class="seat-gun" src="${gunPicture(player.gun, 'black')}" alt="" /><strong></strong><span class="seat-note"></span>`;
     // ชื่อมาจากเครื่องอื่น ใส่เป็นข้อความเท่านั้น
     item.querySelector('strong')!.textContent = player.name;
-    item.querySelector('.seat-note')!.textContent = !player.online ? 'หลุด กำลังรอกลับมา' : player.compass ? GUNS[player.gun].name : 'เซนเซอร์ปิดอยู่';
-    const tag = player.id === winner ? 'ผู้ชนะ' : player.id === room.me ? 'คุณ' : '';
+    item.querySelector('.seat-note')!.textContent = !player.online ? 'หลุด กำลังรอกลับมา' : player.compass ? `${rules.teams ? `${TEAMS[player.team].name} ` : ''}${GUNS[player.gun].name}` : 'เซนเซอร์ปิดอยู่';
+    if (rules.teams && player.id === room.me) {
+      const swap = document.createElement('button');
+      swap.type = 'button';
+      swap.className = 'small-button seat-swap';
+      swap.textContent = 'สลับทีม';
+      swap.addEventListener('click', () => actions.team(player.team === 0 ? 1 : 0));
+      item.append(swap);
+    }
+    const tag = won ? 'ผู้ชนะ' : player.id === room.me ? 'คุณ' : '';
     if (tag) {
       const badge = document.createElement('em');
       badge.textContent = tag;
-      item.classList.toggle('winner', player.id === winner);
+      item.classList.toggle('winner', won);
       item.append(badge);
     }
     return item;
   };
 
   const update = () => {
-    const { players, winner } = room.state;
-    const key = JSON.stringify([players, winner, room.connected]);
+    const { players, winners, rules } = room.state;
+    const key = JSON.stringify([players, winners, rules, room.connected]);
     if (key === shown) return;
     shown = key;
     seats.replaceChildren(...Array.from({ length: CONFIG.room.maxPlayers }, (_, i) => seat(i)));
-    const problem = startProblem(players);
+    for (const [name, value] of [['minutes', rules.minutes], ['teams', Number(rules.teams)]] as const) {
+      el.querySelector<HTMLInputElement>(`[name=${name}][value='${value}']`)!.checked = true;
+    }
+    const problem = startProblem(players, rules);
     if (room.isHost) button(el, 'start').disabled = problem !== null;
     const [text, tone] = lobbyStatus(room, problem);
     status.textContent = text;
@@ -176,7 +208,7 @@ export function lobbyScreen(gun: GunView | null, room: Room, actions: LobbyActio
 
 function lobbyStatus(room: Room, problem: ReturnType<typeof startProblem>): [text: string, tone: 'plain' | 'bad'] {
   if (!room.connected) return ['สัญญาณหลุด กำลังต่อใหม่', 'bad'];
-  const { players } = room.state;
+  const { players, rules } = room.state;
   if (problem === 'few') return ['ส่งรหัสหรือลิงก์ให้เพื่อน เข้ามาอีกอย่างน้อย 1 คน', 'plain'];
   if (problem === 'compass') {
     const blind = players.filter((p) => p.online && !p.compass);
@@ -184,6 +216,7 @@ function lobbyStatus(room: Room, problem: ReturnType<typeof startProblem>): [tex
       ? ['เครื่องคุณปิดเซนเซอร์การเคลื่อนไหว ออกจากห้อง โหลดหน้านี้ใหม่ แล้วกดอนุญาต', 'bad']
       : [`เครื่องของ ${blind.map((p) => p.name).join(', ')} ปิดเซนเซอร์การเคลื่อนไหว ต้องเปิดทุกเครื่องจึงเริ่มได้`, 'bad'];
   }
-  if (!room.isHost) return ['พร้อมแล้ว รอเจ้าของห้องเริ่มเกม', 'plain'];
-  return ['พร้อมเริ่ม กดแล้วหันกล้องหากัน', 'plain'];
+  if (problem === 'teams') return ['ต้องมีคนทั้งสองทีม กดสลับทีมที่ช่องของตัวเอง', 'bad'];
+  const goal = rules.minutes ? `ใครเก็บได้เยอะสุดใน ${rules.minutes} นาทีชนะ ออกแล้วเกิดใหม่` : `ออกแล้วออกเลย เหลือ${rules.teams ? 'ทีม' : 'คน'}สุดท้ายชนะ`;
+  return [`${goal}${room.isHost ? '' : ' รอเจ้าของห้องเริ่ม'}`, 'plain'];
 }

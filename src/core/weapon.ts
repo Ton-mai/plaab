@@ -56,6 +56,13 @@ export class Weapon {
     return true;
   }
 
+  /** เกิดใหม่ กระสุนเต็มและยิงได้ทันที */
+  refill(): void {
+    this.rounds = this.cfg.magazine;
+    this.readyAt = -Infinity;
+    this.reloadEnd = null;
+  }
+
   /** เจ้าของห้องนับได้ไม่ตรงกัน ให้ยึดตามนั้น */
   sync(ammo: number): void {
     this.rounds = ammo;

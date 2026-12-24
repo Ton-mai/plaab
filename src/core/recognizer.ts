@@ -191,6 +191,12 @@ export class Recognizer {
     return Math.log(placeMistake + (1 - placeMistake) * bell(turnBetween(s.bearing, place.bearing), sigma) * 2 * Math.PI);
   }
 
+  /** เห็นเพื่อนคนนี้ครั้งล่าสุดทางไหน null ถ้านานเกินไป */
+  placeOf(id: number, now: number): number | null {
+    const place = this.places.get(id);
+    return place && now - place.at < this.cfg.rememberMs ? place.bearing : null;
+  }
+
   private rememberPlaces(sightings: readonly Sighting[], now: number): void {
     for (const { trackId, bearing, range } of sightings) {
       const { id } = this.verdicts.get(trackId)!;

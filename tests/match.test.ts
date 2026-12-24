@@ -112,7 +112,7 @@ describe('รอทุกเครื่องพร้อม', () => {
     match.start(0);
     expect(match.snapshot(0).players.every((p) => !p.ready)).toBe(true);
     match.leave(ids[0]!);
-    expect(match.snapshot(0)).toMatchObject({ phase: 'lobby', winner: null });
+    expect(match.snapshot(0)).toMatchObject({ phase: 'lobby', winners: null });
   });
 });
 
@@ -235,9 +235,9 @@ describe('ระหว่างเล่น', () => {
     let now = knockOut(match, c, a, t);
     expect(match.snapshot(now).phase).toBe('playing');
     now = knockOut(match, c, b, now);
-    expect(match.snapshot(now)).toMatchObject({ phase: 'lobby', winner: c, round: 1 });
+    expect(match.snapshot(now)).toMatchObject({ phase: 'lobby', winners: [c], round: 1 });
     expect(match.start(now)).toBe(true);
-    expect(match.snapshot(now)).toMatchObject({ phase: 'loading', winner: null, round: 2 });
+    expect(match.snapshot(now)).toMatchObject({ phase: 'loading', winners: null, round: 2 });
     expect(match.snapshot(now).players.every((p) => p.hp === maxHp)).toBe(true);
   });
 
@@ -257,12 +257,12 @@ describe('ระหว่างเล่น', () => {
     const lost = playing(2);
     lost.match.setOffline(lost.ids[1]!, lost.t);
     lost.match.tick(lost.t + returnMs);
-    expect(lost.match.snapshot(0)).toMatchObject({ phase: 'lobby', winner: lost.ids[0] });
+    expect(lost.match.snapshot(0)).toMatchObject({ phase: 'lobby', winners: [lost.ids[0]] });
     const quit = playing(3);
     quit.match.leave(quit.ids[0]!);
     expect(quit.match.snapshot(0).phase).toBe('playing');
     quit.match.leave(quit.ids[1]!);
-    expect(quit.match.snapshot(0)).toMatchObject({ phase: 'lobby', winner: quit.ids[2] });
+    expect(quit.match.snapshot(0)).toMatchObject({ phase: 'lobby', winners: [quit.ids[2]] });
     expect(quit.match.snapshot(0).players).toHaveLength(1);
   });
 });
@@ -277,17 +277,20 @@ describe('ข้อความระหว่างเครื่อง', () =
     for (const event of match.takeEvents()) expect(parseToGuest(wire({ type: 'event', event }))).toEqual({ type: 'event', event });
     expect(parseToHost(wire({ type: 'fire', shot: 1, target: null, zone: 'body' }))).not.toBeNull();
     expect(parseToHost(wire({ type: 'gun', gun: 'smg' }))).toEqual({ type: 'gun', gun: 'smg' });
+    expect(parseToHost(wire({ type: 'team', team: 1 }))).toEqual({ type: 'team', team: 1 });
+    expect(parseToHost(wire({ type: 'heal' }))).toEqual({ type: 'heal' });
+    expect(parseToGuest(wire({ type: 'event', event: { type: 'healed', by: 1, amount: 150 } }))).toEqual({ type: 'event', event: { type: 'healed', by: 1, amount: 150 } });
   });
 
   it('ข้อความผิดรูปแบบถูกทิ้ง', () => {
     for (const bad of [
       null, 'x', [], {}, { type: 'nope' },
       { type: 'fire', shot: 1, target: '1', zone: 'body' }, { type: 'fire', shot: 1, target: 1, zone: 'leg' }, { type: 'fire', shot: 1, target: -1, zone: 'head' }, { type: 'fire', target: 1, zone: 'head' },
-      { type: 'ready', phase: 'x' }, { type: 'gun', gun: 'bazooka' }, { type: 'gun', gun: 'toString' }, { type: 'compass', works: 1 }, { type: 'claim', shot: 1, target: null, zone: 'head' }, { type: 'hello', version: 1, token: '', name: 'a' }, { type: 'hello', version: 1, token: 't', name: 'ก'.repeat(500) },
+      { type: 'ready', phase: 'x' }, { type: 'gun', gun: 'bazooka' }, { type: 'team', team: 2 }, { type: 'team', team: '0' }, { type: 'gun', gun: 'toString' }, { type: 'compass', works: 1 }, { type: 'claim', shot: 1, target: null, zone: 'head' }, { type: 'hello', version: 1, token: '', name: 'a' }, { type: 'hello', version: 1, token: 't', name: 'ก'.repeat(500) },
     ]) expect(parseToHost(bad)).toBeNull();
     const state = room(2).match.snapshot(0);
     for (const bad of [
-      { ...state, phase: 'x' }, { ...state, players: [{}] }, { ...state, players: Array(9).fill(state.players[0]) }, { ...state, startsInMs: 1e9 }, { ...state, winner: 'me' }, { ...state, players: [{ ...state.players[0], gun: 'x' }] },
+      { ...state, phase: 'x' }, { ...state, players: [{}] }, { ...state, players: Array(9).fill(state.players[0]) }, { ...state, startsInMs: 1e9 }, { ...state, winners: 'me' }, { ...state, winners: ['1'] }, { ...state, rules: { minutes: 4, teams: false } }, { ...state, endsInMs: 1e9 }, { ...state, teamKills: [1] }, { ...state, players: [{ ...state.players[0], team: 2 }] }, { ...state, players: [{ ...state.players[0], backInMs: 1e6 }] }, { ...state, players: [{ ...state.players[0], score: { kills: 1 } }] }, { ...state, players: [{ ...state.players[0], gun: 'x' }] },
     ]) expect(parseToGuest({ type: 'state', state: bad })).toBeNull();
     expect(parseToGuest({ type: 'event', event: { type: 'rejected', by: 1, ammo: 999 } })).toBeNull();
   });
