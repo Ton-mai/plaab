@@ -60,7 +60,7 @@ describe('DroneField', () => {
     const field = flying(1);
     const drone = field.drones[0]!;
     const aim = aimAt(drone.position, 0.3);
-    expect(field.shoot(aim)).toMatchObject({ hit: true, zone: 'body', damage: 20, left: 40 });
+    expect(field.shoot(aim)).toMatchObject({ hit: true, zone: 'body', damage: CONFIG.damage.body, left: CONFIG.drones.hp - CONFIG.damage.body });
     field.shoot(aim);
     expect(field.shoot(aim)).toMatchObject({ hit: true, left: 0 });
     expect(drone.state).toBe('falling');

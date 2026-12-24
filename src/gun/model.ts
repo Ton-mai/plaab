@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../config';
 import { canvasTexture, glowTexture, gripTexture, Kit, outline, slab, slanted, turned, V } from '../three/kit';
-import { LOGO } from '../ui/art';
+import { WORDMARK } from '../ui/art';
 import type { SkinColors } from './skins';
 
 /**
@@ -228,17 +228,15 @@ export function buildGun(): GunModel {
   };
 }
 
-/** โลโก้กับแถบเฉียง สีขาวล้วน แล้วย้อมตามสีปืน */
+/** ชื่อเกมกับแถบเฉียง สีขาวล้วน แล้วย้อมตามสีปืน */
 function drawDecal(ctx: CanvasRenderingContext2D): void {
+  const { path, width, height, stroke, lean } = WORDMARK;
+  const scale = 960 / (width + height * lean);
   ctx.strokeStyle = ctx.fillStyle = '#fff';
-  ctx.lineCap = ctx.lineJoin = 'round';
   ctx.save();
-  ctx.translate(20, 40);
-  ctx.scale(1.75, 1.75);
-  ctx.lineWidth = 20;
-  ctx.stroke(new Path2D(LOGO.word));
-  ctx.lineWidth = 13;
-  ctx.stroke(new Path2D(LOGO.bolt));
+  ctx.transform(scale, 0, -lean * scale, scale, 32 + height * lean * scale, 170);
+  ctx.lineWidth = stroke;
+  ctx.stroke(new Path2D(path));
   ctx.restore();
   for (let i = 0; i < 6; i++) {
     const x = 40 + i * 54;

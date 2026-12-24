@@ -27,12 +27,12 @@ const ALIGN_HELP: Record<AlignProblem, string> = {
 
 /**
  * ห้องหลายเครื่อง: เครื่องนี้บอกว่าเล็งโดนใคร เจ้าของห้องตัดสินว่านับไหม
- * สองคน: คนในภาพคือคู่แข่ง สามคนขึ้นไป: ระบุจากเซนเซอร์ของทุกเครื่อง
+ * รู้ว่าใครเป็นใครจากการเทียบภาพในกล้องกับเซนเซอร์ของทุกเครื่อง คนนอกจึงไม่นับ
  */
 export class RoomBooth implements Booth {
   private readonly watcher: PeopleWatcher;
   private readonly rivals: readonly number[];
-  private readonly spotter: Spotter | null;
+  private readonly spotter: Spotter;
   private readonly body = new BodySense();
   /** นัดที่ยิงแล้วแต่ยังไม่รู้ว่าโดนใคร รอหลักฐานอยู่ */
   private waiting: { shot: number; trackId: number; zone: Zone; until: number }[] = [];
@@ -51,11 +51,11 @@ export class RoomBooth implements Booth {
     private readonly sound: Sound,
   ) {
     this.rivals = room.state.players.filter((p) => p.id !== room.me).map((p) => p.id);
-    this.spotter = this.rivals.length > 1 ? new Spotter(this.rivals) : null;
+    this.spotter = new Spotter(this.rivals);
     this.watcher = new PeopleWatcher(hud.video, view, detector, {
       personOf: (track, now) => this.personOf(track.id, now),
       onDetect: (tracks, capturedAt, region) => this.look(tracks, capturedAt, region),
-      onForget: (ids) => this.spotter?.forget(ids),
+      onForget: (ids) => this.spotter.forget(ids),
       gazeAt: (time) => this.body.heading.gaze(time),
     });
   }
@@ -78,7 +78,7 @@ export class RoomBooth implements Booth {
   }
 
   private whoIs(trackId: number, now: number): PlayerView | undefined {
-    const id = this.spotter ? this.spotter.verdict(trackId, now).id : (this.rivals[0] ?? null);
+    const id = this.spotter.verdict(trackId, now).id;
     return id === null ? undefined : this.player(id);
   }
 
@@ -150,19 +150,19 @@ export class RoomBooth implements Booth {
 
   /** ปุ่มยิงเป็นปุ่มตั้งทิศ: ก่อนเริ่ม และเมื่อทิศหายกลางเกม เช่น โหลดหน้าใหม่ */
   private pressAligns(): boolean {
-    if (!this.spotter || this.phase === 'lobby' || this.phase === 'loading') return false;
+    if (this.phase === 'lobby' || this.phase === 'loading') return false;
     return this.phase === 'aligning' || (!this.body.heading.aligned && this.myHp > 0);
   }
 
   /** เพื่อนที่ใช้เทียบทิศเมื่อเกมเริ่มไปแล้ว เลือกแล้วไม่เปลี่ยน เพราะผู้เล่นเดินไปยืนข้างเขา */
   private guideFriend(): PlayerView | undefined {
-    const usable = (id: number) => this.spotter!.hasAligned(id) && this.player(id)?.online;
+    const usable = (id: number) => this.spotter.hasAligned(id) && this.player(id)?.online;
     if (this.guideId === null || !usable(this.guideId)) this.guideId = this.rivals.find(usable) ?? null;
     return this.guideId === null ? undefined : this.player(this.guideId);
   }
 
   press(now: number): boolean {
-    if (!this.spotter || !this.pressAligns()) return false;
+    if (!this.pressAligns()) return false;
     const friend = this.phase === 'aligning' ? undefined : this.guideFriend();
     const yaw = friend ? this.spotter.yawOf(friend.id, now) : 0;
     if (friend && yaw === null) {
@@ -183,7 +183,6 @@ export class RoomBooth implements Booth {
   // ---- เซนเซอร์ ----
 
   private look(tracks: readonly Track[], capturedAt: number, region: Rect): void {
-    if (!this.spotter) return;
     const { videoWidth: width, videoHeight: height } = this.hud.video;
     this.spotter.see(
       tracks,
@@ -198,14 +197,14 @@ export class RoomBooth implements Booth {
   }
 
   private tellSense(now: number): void {
-    if (!this.spotter || now - this.senseToldAt < CONFIG.room.senseMs) return;
+    if (now - this.senseToldAt < CONFIG.room.senseMs) return;
     if (this.phase !== 'countdown' && this.phase !== 'playing') return;
     this.senseToldAt = now;
     this.room.tellSense(this.spotter.report(this.body.heading.at(now), this.body.steps.read(now), now));
   }
 
   onSense(id: number, sense: Sense): void {
-    this.spotter?.hear(id, sense, performance.now());
+    this.spotter.hear(id, sense, performance.now());
   }
 
   // ---- ยิง ----
@@ -300,9 +299,8 @@ export class RoomBooth implements Booth {
 
   debugLines(now: number): string[] {
     const lines = this.watcher.debugLines(now);
-    if (!this.spotter) return lines;
     const degrees = (x: number | null) => (x === null ? '-' : `${Math.round((x * 180) / Math.PI)}°`);
-    const yaws = this.rivals.map((id) => `${this.player(id)?.name ?? '-'} ${degrees(this.spotter!.yawOf(id, now))}`);
+    const yaws = this.rivals.map((id) => `${this.player(id)?.name ?? '-'} ${degrees(this.spotter.yawOf(id, now))}`);
     lines.push(`ทิศ เรา ${degrees(this.body.heading.at(now))} ${yaws.join(' ')} เดิน ${this.body.steps.read(now)?.toFixed(1) ?? '-'}`);
     for (const { trackId } of this.watcher.seen(now)) {
       const { id, odds } = this.spotter.verdict(trackId, now);

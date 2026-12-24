@@ -2,13 +2,13 @@ import { CONFIG } from '../config';
 import type { Zone } from './shooting';
 import { Weapon } from './weapon';
 
-/** loading: รอทุกเครื่องเปิดกล้อง aligning: รอทุกคนตั้งทิศกลางให้ตรงกัน (3 คนขึ้นไป) */
+/** loading: รอทุกเครื่องเปิดกล้อง aligning: รอทุกคนตั้งทิศกลางให้ตรงกัน */
 export type Phase = 'lobby' | 'loading' | 'aligning' | 'countdown' | 'playing';
 
 export interface PlayerView {
   id: number;
   name: string;
-  /** เครื่องบอกทิศได้ จำเป็นเมื่อเล่น 3 คนขึ้นไป */
+  /** เครื่องบอกทิศได้ ต้องมีทุกเครื่องจึงเริ่มเกมได้ */
   compass: boolean;
   hp: number;
   online: boolean;
@@ -172,7 +172,7 @@ export class Match {
     // คนที่หลุดอยู่ไม่ต้องรอ
     const waiting = this.phase === 'loading' || this.phase === 'aligning';
     if (waiting && (now >= this.startsAt || this.players.every((p) => p.ready || !p.online))) {
-      const align = this.phase === 'loading' && this.players.length > 2;
+      const align = this.phase === 'loading';
       this.phase = align ? 'aligning' : 'countdown';
       this.startsAt = now + (align ? this.cfg.alignMs : this.cfg.countdownMs);
       for (const p of this.players) p.ready = false;
@@ -235,11 +235,11 @@ export class Match {
   }
 }
 
-/** สามคนขึ้นไปแยกกันด้วยทิศของเครื่อง ทุกเครื่องจึงต้องมีเซนเซอร์ สองคนไม่ต้อง */
+/** รู้ว่าใครเป็นใครจากทิศของเครื่อง ทุกเครื่องจึงต้องมีเซนเซอร์ */
 export function startProblem(players: readonly PlayerView[], minPlayers: number = CONFIG.room.minPlayers): StartProblem {
   const online = players.filter((p) => p.online);
   if (online.length < minPlayers) return 'few';
-  return online.length > 2 && online.some((p) => !p.compass) ? 'compass' : null;
+  return online.some((p) => !p.compass) ? 'compass' : null;
 }
 
 /** ตัดอักขระควบคุมและความยาวเกิน */

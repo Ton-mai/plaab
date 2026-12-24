@@ -42,18 +42,18 @@ describe('Weapon', () => {
 });
 
 describe('HealthBook', () => {
-  it('หัว 3 ครั้งออก ลำตัว 5 ครั้งออก', () => {
+  it('โดนหัวแรงกว่าโดนตัว เลือดหมดแล้วออก ไม่ติดลบ', () => {
+    const { maxHp, head, body } = CONFIG.damage;
     const h = new HealthBook();
-    h.damage(1, CONFIG.damage.head);
-    expect(h.damage(1, CONFIG.damage.head)).toBe(32);
-    expect(h.damage(1, CONFIG.damage.head)).toBe(0);
-    expect(h.isOut(1)).toBe(true);
-    for (let i = 0; i < 4; i++) h.damage(2, CONFIG.damage.body);
+    expect(h.damage(1, head)).toBe(maxHp - head);
+    expect(h.damage(1, body)).toBe(maxHp - head - body);
+    const hits = Math.ceil(maxHp / body);
+    for (let i = 1; i < hits; i++) h.damage(2, body);
     expect(h.isOut(2)).toBe(false);
-    h.damage(2, CONFIG.damage.body);
+    expect(h.damage(2, head)).toBe(0);
     expect(h.isOut(2)).toBe(true);
     h.reset(2);
-    expect(h.get(2)).toBe(100);
+    expect(h.get(2)).toBe(maxHp);
   });
 });
 

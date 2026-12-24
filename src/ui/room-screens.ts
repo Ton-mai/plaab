@@ -177,8 +177,8 @@ function lobbyStatus(room: Room, problem: ReturnType<typeof startProblem>): [tex
     const blind = players.filter((p) => p.online && !p.compass);
     return blind.some((p) => p.id === room.me)
       ? ['เครื่องคุณปิดเซนเซอร์การเคลื่อนไหว ออกจากห้อง โหลดหน้านี้ใหม่ แล้วกดอนุญาต', 'bad']
-      : [`เครื่องของ ${blind.map((p) => p.name).join(', ')} ปิดเซนเซอร์การเคลื่อนไหว เล่น 3 คนขึ้นไปต้องเปิดทุกเครื่อง`, 'bad'];
+      : [`เครื่องของ ${blind.map((p) => p.name).join(', ')} ปิดเซนเซอร์การเคลื่อนไหว ต้องเปิดทุกเครื่องจึงเริ่มได้`, 'bad'];
   }
   if (!room.isHost) return ['พร้อมแล้ว รอเจ้าของห้องเริ่มเกม', 'plain'];
-  return [players.length === 2 ? 'พร้อมเริ่ม' : 'พร้อมเริ่ม กดแล้วเอาเครื่องมาชิดกันเพื่อตั้งทิศ', 'plain'];
+  return ['พร้อมเริ่ม กดแล้วเอาเครื่องมาชิดกันเพื่อตั้งทิศ', 'plain'];
 }

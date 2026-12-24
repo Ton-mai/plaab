@@ -169,7 +169,7 @@ async function share(code: string): Promise<string> {
   url.searchParams.set('room', code);
   try {
     if (navigator.share) {
-      await navigator.share({ title: 'แปล๊บ', text: `เข้าห้องแปล๊บ รหัส ${code}`, url: url.href });
+      await navigator.share({ title: 'Real war', text: `เข้าห้อง Real war รหัส ${code}`, url: url.href });
       return 'ส่งลิงก์';
     }
     await navigator.clipboard.writeText(url.href);

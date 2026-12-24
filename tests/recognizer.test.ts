@@ -123,6 +123,30 @@ describe('ระบุคนจากเซนเซอร์', () => {
     const stranger = watch(new Recognizer([A, B]), [sight(1, 0, { facing: 180 * RAD })], [sense(0), sense(20)]);
     expect(stranger(1)).toBeNull();
   });
+  describe('เล่นสองคน', () => {
+    const facesUs = sense(180, { sees: [{ bearing: 180 * RAD, range: 3 }] });
+    it('เห็นคนเดียวก็ยังไม่ใช่คู่แข่ง จนกว่าหลักฐานจะตรง', () => {
+      expect(watch(new Recognizer([A]), [sight(1, 0)], [sense(null)])(1)).toBeNull();
+      expect(watch(new Recognizer([A]), [sight(1, 0, { facing: 180 * RAD })], [facesUs])(1)).toBe(A);
+    });
+    it('คู่แข่งกับคนเดินผ่านอยู่ในภาพพร้อมกัน เลือกถูกคน', () => {
+      const both = [sight(1, -15, { facing: 90 * RAD, range: 2 }), sight(2, 0, { facing: 180 * RAD })];
+      const who = watch(new Recognizer([A]), both, [facesUs]);
+      expect([who(1), who(2)]).toEqual([null, A]);
+    });
+    it('เห็นคนนอกมาสักพัก คนใหม่ที่โผล่มาต้องพิสูจน์มากขึ้น', () => {
+      const first = (r: Recognizer) => {
+        r.observe([sight(9, 0)], [sense(null)], 30000);
+        return r.verdict(9, 30000).odds[0]!;
+      };
+      const crowded = new Recognizer([A]);
+      watch(crowded, [sight(1, 0, { facing: 0 })], [sense(180)], 20000);
+      const alone = new Recognizer([A]);
+      watch(alone, [sight(1, 0, { facing: 180 * RAD })], [facesUs], 20000);
+      expect(first(crowded)).toBeLessThan(0.5);
+      expect(first(alone)).toBeGreaterThan(0.85);
+    });
+  });
   it('หมุนตัวพร้อมกับไจโรของใคร คือคนนั้น แม้ทิศกลางเพี้ยน', () => {
     const r = new Recognizer([A, B], { ...CONFIG.recognition, facingMistake: 1 } as unknown as typeof CONFIG.recognition);
     for (let t = 0; t <= 4000; t += 100) {
@@ -170,9 +194,10 @@ describe('จากภาพถึงชื่อคน', () => {
     const spotter = new Spotter([7, 8]);
     const tracker = new Tracker();
     const eye = { yaw: 20 * RAD, focalPx: 985, centreX: 640, width: 1280 };
-    // 7 หันมาหาเรา 8 หันไปทางเดียวกับเรา
+    // 7 หันมาหาเราและเห็นเรา 8 หันไปทางเดียวกับเรา
+    const range = rangeOf(standingPose(985), 100, eye.focalPx);
     for (let t = 0; t <= 1500; t += 100) {
-      spotter.hear(7, sense(180), t);
+      spotter.hear(7, sense(180, { sees: [{ bearing: 180.7 * RAD, range }] }), t);
       spotter.hear(8, sense(0), t);
       tracker.update([standingPose(985)], t, [0]);
       spotter.see(tracker.tracks, eye, t);
@@ -198,16 +223,23 @@ describe('จากภาพถึงชื่อคน', () => {
 });
 
 describe('ความแม่นในสนามจำลอง', () => {
+  it('สองคน: รู้ว่าเป็นคู่แข่งเกือบทุกนัด และคนเดินผ่านแทบไม่โดน', () => {
+    expect(playMany({ players: 2 }, 10).right).toBeGreaterThan(0.9);
+    const r = playMany({ players: 2, strangers: 1 }, 10);
+    expect(r.right).toBeGreaterThan(0.8);
+    expect(r.strangerHit).toBeLessThan(0.17);
+  });
   it('สามคน: ส่วนใหญ่รู้ตัว และแทบไม่ผิดคน', () => {
     const r = playMany({}, 10);
     expect(r.shots).toBeGreaterThan(300);
-    expect(r.right).toBeGreaterThan(0.85);
-    expect(r.wrong).toBeLessThan(0.025);
+    expect(r.right).toBeGreaterThan(0.8);
+    expect(r.wrong).toBeLessThan(0.015);
+    expect(playMany({ strangers: 1 }, 10).strangerHit).toBeLessThan(0.2);
   });
   it('สี่คน: ผิดคนยังน้อย', () => {
     const r = playMany({ players: 4 }, 10);
-    expect(r.right).toBeGreaterThan(0.7);
-    expect(r.wrong).toBeLessThan(0.045);
+    expect(r.right).toBeGreaterThan(0.68);
+    expect(r.wrong).toBeLessThan(0.03);
   });
   it('เซนเซอร์แย่: ยอมบอกว่าไม่ชัด มากกว่าชี้ผิด', () => {
     const r = playMany({ alignError: 12, poseError: 40, poseFlip: 0.15, detect: 0.7 }, 10);

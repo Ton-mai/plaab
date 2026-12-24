@@ -55,12 +55,16 @@ export class Recognizer {
   /** ทิศกลางของแต่ละคนเพี้ยนจากเรากี่เรเดียน ปรับเองทุกครั้งที่มองเห็นกัน */
   private readonly trims: number[];
   private verdicts = new Map<number, Verdict>();
+  /** น้ำหนักของคนนอกเทียบกับผู้เล่นหนึ่งคน และเวลาที่เห็นคนนอกเทียบกับเห็นคนทั้งหมด */
+  private stranger: number;
+  private outsiders = { seen: 0, all: 0, at: 0 };
 
   constructor(
     private readonly ids: readonly number[],
     private readonly cfg: typeof CONFIG.recognition = CONFIG.recognition,
   ) {
     this.trims = ids.map(() => 0);
+    this.stranger = cfg.stranger;
   }
 
   /** @param raw เซนเซอร์ของผู้เล่นตามลำดับ ids null คือไม่มีข้อมูลสด */
@@ -81,6 +85,7 @@ export class Recognizer {
     });
     for (const [trackId, m] of updated) this.memory.set(trackId, m);
     this.decide(sightings.map((s) => s.trackId), now);
+    this.countOutsiders(sightings, now);
     this.align(sightings, senses, now);
   }
 
@@ -99,7 +104,8 @@ export class Recognizer {
 
   /** ความจำที่คนในภาพได้มา เฉลี่ยตามโอกาสที่จะเป็นร่องรอยแต่ละอันในเฟรมก่อน */
   private inherit(s: Sighting, now: number): number[] {
-    const { stranger, rememberMs } = this.cfg;
+    const { rememberMs } = this.cfg;
+    const { stranger } = this;
     const shares = new Array<number>(this.ids.length).fill(0);
     let outsider = 0;
     let unknown = 1;
@@ -159,6 +165,26 @@ export class Recognizer {
     }
   }
 
+  /** เรียนรู้ว่าแถวนี้มีคนนอกบ่อยแค่ไหน ถ้าไม่มีเลยก็เชื่อง่ายขึ้น ถ้ามีก็ระวังขึ้น */
+  private countOutsiders(sightings: readonly Sighting[], now: number): void {
+    const { stranger, strangerMin, strangerMax, strangerTrustMs, strangerForgetMs, longestStepMs } = this.cfg;
+    const n = this.ids.length;
+    const o = this.outsiders;
+    if (n === 0) return;
+    const step = Math.min(longestStepMs, now - o.at);
+    const keep = Math.exp(-(now - o.at) / strangerForgetMs);
+    o.at = now;
+    o.seen *= keep;
+    o.all *= keep;
+    for (const s of sightings) {
+      const { odds } = this.verdicts.get(s.trackId)!;
+      o.seen += step * (1 - odds.reduce((sum, x) => sum + x, 0));
+      o.all += step;
+    }
+    const share = (strangerTrustMs * (stranger / (stranger + n)) + o.seen) / (strangerTrustMs + o.all);
+    this.stranger = Math.max(strangerMin, Math.min(strangerMax, (n * share) / (1 - share)));
+  }
+
   private evidence(s: Sighting, peer: Sense, stepMs: number): number {
     const { facingSpanMs, mutualSpanMs, walkingSpanMs } = this.cfg;
     return (
@@ -199,7 +225,8 @@ export class Recognizer {
 
   /** ชั่งทุกแบบที่เป็นไปได้พร้อมกัน เพราะคนหนึ่งอยู่ได้ที่เดียว */
   private decide(trackIds: readonly number[], now: number): void {
-    const { stranger, sure, minWatchMs } = this.cfg;
+    const { sure, minWatchMs } = this.cfg;
+    const { stranger } = this;
     const n = this.ids.length;
     const odds = trackIds.map(() => new Array<number>(n).fill(0));
     let total = 0;

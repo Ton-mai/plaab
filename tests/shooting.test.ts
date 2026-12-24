@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CONFIG } from '../src/config';
 import { coverTransform, videoRectToView } from '../src/core/geometry';
 import { buildHitbox } from '../src/core/hitbox';
 import { evaluateShot, type ShotTarget } from '../src/core/shooting';
@@ -8,12 +9,12 @@ const shoot = (x: number, y: number, targets: ShotTarget[], detectorReady = true
   evaluateShot({ aim: { x, y }, targets, detectorReady, maxAgeMs: 500 });
 
 describe('evaluateShot', () => {
-  it('ลำตัว -20', () => {
-    expect(shoot(100, 100, [target()])).toEqual({ hit: true, targetId: 1, zone: 'body', damage: 20 });
+  it('โดนลำตัว', () => {
+    expect(shoot(100, 100, [target()])).toEqual({ hit: true, targetId: 1, zone: 'body', damage: CONFIG.damage.body });
   });
 
-  it('หัว -34', () => {
-    expect(shoot(100, 10, [target()])).toEqual({ hit: true, targetId: 1, zone: 'head', damage: 34 });
+  it('โดนหัวแรงกว่า', () => {
+    expect(shoot(100, 10, [target()])).toEqual({ hit: true, targetId: 1, zone: 'head', damage: CONFIG.damage.head });
   });
 
   it('กรอบหัวกับลำตัวซ้อนกัน นับเป็นหัว', () => {

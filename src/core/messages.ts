@@ -4,7 +4,7 @@ import type { Sense } from './recognizer';
 import type { Zone } from './shooting';
 
 /** เปลี่ยนเมื่อข้อความเข้ากันไม่ได้กับเวอร์ชันก่อน */
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
 
 export type ToHost =
   | { type: 'hello'; version: number; token: string; name: string }

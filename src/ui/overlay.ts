@@ -32,6 +32,9 @@ export interface Popup {
 
 const FONT = '"Anuphan Variable", sans-serif';
 
+/** หลอดเลือดแบ่งช่องได้มากสุดเท่านี้ ถี่กว่านี้ช่องเล็กจนมองไม่ออก */
+const MAX_NOTCHES = 10;
+
 /** วาดกรอบ หลอดเลือด ลำแสง และตัวเลขดาเมจทับวิดีโอ */
 export class Overlay {
   private readonly ctx: CanvasRenderingContext2D;
@@ -93,7 +96,7 @@ export class Overlay {
     if (t.head) this.corners(t.head, color);
   }
 
-  /** หลอดเลือดตัดเฉียง ช่องละหนึ่งนัดที่โดนตัว ขาวตอนปกติ ส้มเมื่อใกล้หมด */
+  /** หลอดเลือดตัดเฉียง ช่องละหนึ่งนัดที่โดนตัวถ้าไม่ถี่เกินไป ขาวตอนปกติ ส้มเมื่อใกล้หมด */
   health(centreX: number, top: number, targetWidth: number, ratio: number, text: string, maxHp: number = CONFIG.damage.maxHp): void {
     const { ctx } = this;
     const [height, lean, gap] = [9, 4, 2];
@@ -110,7 +113,7 @@ export class Overlay {
       ctx.fill();
     };
     bar(x, x + width, 'rgb(21 24 27 / 0.75)', 3.5);
-    const count = Math.round(maxHp / CONFIG.damage.body);
+    const count = Math.min(MAX_NOTCHES, Math.round(maxHp / CONFIG.damage.body));
     const size = (width + gap) / count;
     const color = ratio > 0.34 ? COLORS.white : COLORS.accent;
     for (let i = 0; i < count; i++) {

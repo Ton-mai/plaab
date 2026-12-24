@@ -68,7 +68,7 @@ export class Hud {
       <p class="banner" role="status" hidden><strong></strong><span></span></p>
       <pre class="debug" hidden></pre>
       <button class="round-button pause" data-id="pause" type="button" aria-label="พัก">${ICONS.pause}</button>
-      <div class="self" role="img" hidden><strong></strong><div class="self-bar"><i></i></div></div>
+      <div class="self" role="img" hidden><span class="self-count">${ICONS.heart}<strong></strong></span><div class="self-life"><span>เลือดคุณ</span><div class="self-bar"><b></b><i></i></div></div></div>
       <ul class="squad" hidden></ul>
       <p class="score" hidden><strong></strong><span></span></p>
       <div class="ammo" role="img">
@@ -130,7 +130,10 @@ export class Hud {
     this.self.hidden = false;
     this.self.classList.toggle('low', hp <= maxHp * 0.34);
     this.self.setAttribute('aria-label', `เลือดของคุณ ${hp}`);
-    this.self.querySelector('strong')!.textContent = String(hp);
+    const count = this.self.querySelector('strong')!;
+    const lost = Number(count.textContent) > hp;
+    count.textContent = String(hp);
+    if (lost && !this.reducedMotion.matches) this.self.animate([{ transform: 'scale(1.14)' }, { transform: 'none' }], { duration: 260, easing: 'ease-out' });
     this.self.style.setProperty('--hp', String(hp / maxHp));
     this.squad.hidden = false;
     this.squad.replaceChildren(

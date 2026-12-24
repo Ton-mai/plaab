@@ -6,12 +6,14 @@ import { cleanCode, newRoomCode } from '../src/core/room-code';
 
 const { countdownMs, returnMs, lobbyReturnMs, claimMs, alignMs } = CONFIG.room;
 const GAP = CONFIG.weapon.cooldownMs;
+const { maxHp, body, head } = CONFIG.damage;
 
 function room(count: number): { match: Match; ids: number[] } {
   const match = new Match();
   const ids = Array.from({ length: count }, (_, i) => {
     const r = match.join(`t${i}`, `คน${i}`, 0);
     if ('refused' in r) throw new Error(r.refused);
+    match.setCompass(r.id, true);
     return r.id;
   });
   return { match, ids };
@@ -23,11 +25,20 @@ const allReady = (m: Match, ids: number[], now: number) => {
 let shot = 0;
 function playing(count: number) {
   const r = room(count);
-  r.ids.forEach((id) => r.match.setCompass(id, true));
   expect(r.match.start(0)).toBe(true);
   allReady(r.match, r.ids, 0);
   r.match.tick(countdownMs);
   return { ...r, t: countdownMs };
+}
+/** ยิงหัวจนออก คืนเวลาหลังนัดสุดท้าย */
+function knockOut(m: Match, by: number, target: number, from: number): number {
+  let now = from;
+  while (hp(m, target)! > 0 && m.snapshot(now).phase === 'playing') {
+    for (let i = 0; i < CONFIG.weapon.magazine; i++) m.fire(by, ++shot, target, 'head', (now += GAP));
+    m.reload(by, now);
+    now += CONFIG.weapon.reloadMs;
+  }
+  return now;
 }
 const hp = (m: Match, id: number) => m.snapshot(0).players.find((p) => p.id === id)?.hp;
 
@@ -40,14 +51,17 @@ describe('ห้องรอ', () => {
     expect(match.join('y', 'ห้า', 0)).toEqual({ refused: 'full' });
   });
 
-  it('สองคนเริ่มได้เลย สามคนต้องมีเซนเซอร์บอกทิศครบทุกเครื่อง', () => {
+  it('ต้องมีสองคนขึ้นไป และมีเซนเซอร์บอกทิศครบทุกเครื่อง', () => {
     expect(room(1).match.startProblem()).toBe('few');
     expect(room(2).match.startProblem()).toBeNull();
-    const { match, ids } = room(3);
-    expect(match.startProblem()).toBe('compass');
-    expect(match.start(0)).toBe(false);
-    ids.forEach((id) => match.setCompass(id, true));
-    expect(match.startProblem()).toBeNull();
+    for (const count of [2, 3]) {
+      const { match, ids } = room(count);
+      match.setCompass(ids[1]!, false);
+      expect(match.startProblem()).toBe('compass');
+      expect(match.start(0)).toBe(false);
+      match.setCompass(ids[1]!, true);
+      expect(match.startProblem()).toBeNull();
+    }
   });
 
   it('หลุดในห้องรอนานเกินไปถูกเอาออก', () => {
@@ -70,7 +84,7 @@ describe('รอทุกเครื่องพร้อม', () => {
     match.fire(ids[0]!, ++shot, ids[1]!, 'head', countdownMs + 1000);
     expect(hp(match, ids[1]!)).toBe(CONFIG.damage.maxHp);
     match.ready(ids[1]!, 'loading', 9000);
-    expect(match.snapshot(9000)).toMatchObject({ phase: 'countdown', startsInMs: countdownMs });
+    expect(match.snapshot(9000)).toMatchObject({ phase: 'aligning' });
   });
   it('ไม่รอคนที่หลุด และไม่รอเกินเวลา', () => {
     const a = room(2);
@@ -78,7 +92,7 @@ describe('รอทุกเครื่องพร้อม', () => {
     a.match.ready(a.ids[0]!, 'loading', 0);
     a.match.setOffline(a.ids[1]!, 10);
     expect(a.match.tick(20)).toBe(true);
-    expect(a.match.snapshot(20).phase).toBe('countdown');
+    expect(a.match.snapshot(20).phase).toBe('aligning');
     const b = room(2);
     b.match.start(0);
     expect(b.match.tick(readyMs - 1)).toBe(false);
@@ -87,7 +101,8 @@ describe('รอทุกเครื่องพร้อม', () => {
   it('รอบใหม่ต้องรอพร้อมใหม่ และคนอื่นออกหมดก็กลับห้องรอ', () => {
     const { match, ids } = playing(2);
     match.leave(ids[1]!);
-    match.join('ใหม่', 'ใหม่', 0);
+    const fresh = match.join('ใหม่', 'ใหม่', 0) as { id: number };
+    match.setCompass(fresh.id, true);
     match.start(0);
     expect(match.snapshot(0).players.every((p) => !p.ready)).toBe(true);
     match.leave(ids[0]!);
@@ -96,15 +111,14 @@ describe('รอทุกเครื่องพร้อม', () => {
 });
 
 describe('ตั้งทิศก่อนเริ่ม', () => {
-  const three = () => {
-    const r = room(3);
-    r.ids.forEach((id) => r.match.setCompass(id, true));
+  const loaded = (count: number) => {
+    const r = room(count);
     r.match.start(0);
     r.ids.forEach((id) => r.match.ready(id, 'loading', 0));
     return r;
   };
-  it('สามคนต้องตั้งทิศครบก่อนนับถอยหลัง สองคนข้ามขั้นนี้', () => {
-    const { match, ids } = three();
+  it.each([2, 3, 4])('%i คนต้องตั้งทิศครบก่อนนับถอยหลัง', (count) => {
+    const { match, ids } = loaded(count);
     expect(match.snapshot(0)).toMatchObject({ phase: 'aligning' });
     expect(match.snapshot(0).players.every((p) => !p.ready)).toBe(true);
     // ข้อความซ้ำจากขั้นก่อนไม่นับ
@@ -112,13 +126,9 @@ describe('ตั้งทิศก่อนเริ่ม', () => {
     expect(match.snapshot(0).players[0]!.ready).toBe(false);
     ids.forEach((id) => match.ready(id, 'aligning', 20));
     expect(match.snapshot(20)).toMatchObject({ phase: 'countdown', startsInMs: countdownMs });
-    const two = room(2);
-    two.match.start(0);
-    two.ids.forEach((id) => two.match.ready(id, 'loading', 0));
-    expect(two.match.snapshot(0).phase).toBe('countdown');
   });
   it('ไม่รอคนที่ไม่ตั้งทิศตลอดไป', () => {
-    const { match } = three();
+    const { match } = loaded(3);
     expect(match.tick(alignMs - 1)).toBe(false);
     expect(match.tick(alignMs)).toBe(true);
     expect(match.snapshot(alignMs).phase).toBe('countdown');
@@ -132,7 +142,7 @@ describe('ยิงแล้วเพิ่งรู้ว่าโดนใค�
     match.fire(a, 500, null, 'body', t);
     match.claim(a, 500, b, 'head', t + 600);
     match.claim(a, 500, b, 'head', t + 610);
-    expect(hp(match, b)).toBe(66);
+    expect(hp(match, b)).toBe(maxHp - head);
     expect(match.takeEvents()).toHaveLength(1);
   });
   it('ช้าเกินไป หรือไม่เคยยิงนัดนั้น ไม่นับ', () => {
@@ -143,7 +153,7 @@ describe('ยิงแล้วเพิ่งรู้ว่าโดนใค�
     match.claim(a, 999, b, 'head', t);
     match.fire(a, 502, b, 'body', t + GAP);
     match.claim(a, 502, b, 'body', t + GAP + 1);
-    expect(hp(match, b)).toBe(80);
+    expect(hp(match, b)).toBe(maxHp - body);
   });
   it('นัดที่คูลดาวน์ไม่ผ่าน แจ้งทีหลังก็ไม่นับ', () => {
     const { match, ids, t } = playing(3);
@@ -151,7 +161,7 @@ describe('ยิงแล้วเพิ่งรู้ว่าโดนใค�
     match.fire(a, 503, null, 'body', t);
     match.fire(a, 504, null, 'body', t + 1);
     match.claim(a, 504, b, 'body', t + 2);
-    expect(hp(match, b)).toBe(100);
+    expect(hp(match, b)).toBe(maxHp);
   });
 });
 
@@ -162,16 +172,16 @@ describe('ระหว่างเล่น', () => {
     allReady(match, ids, 0);
     match.fire(ids[0]!, ++shot, ids[1]!, 'body', countdownMs - 1);
     expect(match.takeEvents()).toEqual([{ type: 'rejected', by: ids[0], ammo: CONFIG.weapon.magazine }]);
-    expect(hp(match, ids[1]!)).toBe(100);
+    expect(hp(match, ids[1]!)).toBe(maxHp);
   });
 
-  it('โดนตัวลด 20 โดนหัวลด 34 พลาดไม่ลดแต่เสียกระสุน', () => {
+  it('โดนหัวลดมากกว่าโดนตัว พลาดไม่ลดแต่เสียกระสุน', () => {
     const { match, ids, t } = playing(2);
     const [a, b] = ids as [number, number];
     match.fire(a, ++shot, b, 'body', t);
     match.fire(a, ++shot, b, 'head', t + GAP);
     match.fire(a, ++shot, null, 'body', t + GAP * 2);
-    expect(hp(match, b)).toBe(46);
+    expect(hp(match, b)).toBe(maxHp - body - head);
     expect(match.takeEvents()).toHaveLength(2);
     match.fire(a, ++shot, b, 'body', t + GAP * 2 + 1);
     expect(match.takeEvents()).toEqual([{ type: 'rejected', by: a, ammo: CONFIG.weapon.magazine - 3 }]);
@@ -182,9 +192,9 @@ describe('ระหว่างเล่น', () => {
     const [a, b] = ids as [number, number];
     match.fire(a, ++shot, null, 'body', t);
     match.fire(a, ++shot, b, 'body', t + GAP - CONFIG.room.slackMs);
-    expect(hp(match, b)).toBe(80);
+    expect(hp(match, b)).toBe(maxHp - body);
     match.fire(a, ++shot, b, 'body', t + GAP);
-    expect(hp(match, b)).toBe(80);
+    expect(hp(match, b)).toBe(maxHp - body);
     let now = t + GAP;
     for (let i = 0; i < CONFIG.weapon.magazine; i++) match.fire(a, ++shot, null, 'body', (now += GAP));
     match.takeEvents();
@@ -192,32 +202,31 @@ describe('ระหว่างเล่น', () => {
     expect(match.takeEvents()).toEqual([{ type: 'rejected', by: a, ammo: 0 }]);
     match.reload(a, now);
     match.fire(a, ++shot, b, 'body', now + CONFIG.weapon.reloadMs);
-    expect(hp(match, b)).toBe(60);
+    expect(hp(match, b)).toBe(maxHp - body * 2);
   });
 
   it('ยิงตัวเอง คนที่ออกแล้ว หรือ id มั่ว ไม่มีผล', () => {
     const { match, ids, t } = playing(3);
     const [a, b] = ids as [number, number, number];
-    let now = t;
-    for (let i = 0; i < 5; i++) match.fire(a, ++shot, b, 'body', (now += GAP));
+    let now = knockOut(match, a, b, t);
+    expect(hp(match, b)).toBe(0);
     match.takeEvents();
     for (const id of [a, b, 99]) match.fire(a, ++shot, id, 'head', (now += GAP));
     expect(match.takeEvents()).toEqual([]);
     match.fire(b, ++shot, a, 'head', now);
-    expect(hp(match, a)).toBe(100);
+    expect(hp(match, a)).toBe(maxHp);
   });
 
   it('คนสุดท้ายที่รอดชนะ กลับห้องรอ แล้วเริ่มใหม่เลือดเต็ม', () => {
     const { match, ids, t } = playing(3);
     const [a, b, c] = ids as [number, number, number];
-    let now = t;
-    for (let i = 0; i < 3; i++) match.fire(c, ++shot, a, 'head', (now += GAP));
+    let now = knockOut(match, c, a, t);
     expect(match.snapshot(now).phase).toBe('playing');
-    for (let i = 0; i < 3; i++) match.fire(c, ++shot, b, 'head', (now += GAP));
+    now = knockOut(match, c, b, now);
     expect(match.snapshot(now)).toMatchObject({ phase: 'lobby', winner: c, round: 1 });
     expect(match.start(now)).toBe(true);
     expect(match.snapshot(now)).toMatchObject({ phase: 'loading', winner: null, round: 2 });
-    expect(match.snapshot(now).players.every((p) => p.hp === 100)).toBe(true);
+    expect(match.snapshot(now).players.every((p) => p.hp === maxHp)).toBe(true);
   });
 
   it('คนใหม่เข้ากลางเกมไม่ได้ คนเดิมกลับมาได้พร้อมเลือดเดิม', () => {
@@ -228,7 +237,7 @@ describe('ระหว่างเล่น', () => {
     expect(match.join('new', 'ใหม่', t)).toEqual({ refused: 'playing' });
     match.tick(t + returnMs - 1);
     expect(match.join('t1', 'อะไรก็ได้', t + returnMs - 1)).toEqual({ id: b });
-    expect(hp(match, b)).toBe(80);
+    expect(hp(match, b)).toBe(maxHp - body);
     expect(match.tick(t + returnMs * 2)).toBe(false);
   });
 

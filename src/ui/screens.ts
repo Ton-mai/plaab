@@ -24,7 +24,7 @@ export function splashScreen(gun: GunView | null, onEnter: () => void): HTMLElem
     'splash',
     `<div class="splash-gun"></div>
      <div class="splash-text">
-       ${logo()}
+       ${logo('stack')}
        <p>เลเซอร์แท็กผ่านกล้องมือถือ</p>
        <button class="main-button big" data-id="enter" type="button">เริ่ม</button>
      </div>`,
@@ -157,7 +157,7 @@ export function homeScreen(gun: GunView | null, actions: HomeActions): HTMLEleme
     'home',
     `<div class="gun-stand"></div>
      <header class="topbar">
-       ${logo()}
+       ${logo('row')}
        <nav>
          <button class="pill-button" data-id="install" type="button" hidden></button>
          <button class="round-button" data-id="help" type="button" aria-label="วิธีเล่น">${ICONS.help}</button>
@@ -297,7 +297,7 @@ export const HELP_HTML = `<ol class="help">
   <li>กดยิง ถ้าเป้าอยู่ไกลให้กดปุ่มเล็งค้างไว้เพื่อซูม ปล่อยแล้วกลับปกติ</li>
   <li>กระสุนหมดแล้วกดรีโหลด</li>
   <li>ห้องเพื่อน: คนหนึ่งสร้างห้อง ที่เหลือใส่รหัส 4 ตัว เล่นได้ 2-4 คน</li>
-  <li>เล่น 3 คนขึ้นไป: ก่อนเริ่มเอาเครื่องมาชิดกัน หันกล้องไปทางเดียวกัน แล้วกดตั้งทิศ เกมใช้ทิศนี้บอกว่ายิงโดนใคร ถือเครื่องไว้หน้าอกจะแม่นที่สุด</li>
+  <li>ก่อนเริ่มเกมในห้อง: เอาเครื่องมาชิดกัน หันกล้องไปทางเดียวกัน แล้วกดตั้งทิศ เกมใช้ทิศนี้บอกว่ายิงโดนใคร ถือเครื่องไว้หน้าอกจะแม่นที่สุด</li>
   <li>ยิงโดรน: หมุนเครื่องตามลูกศร ยิงที่ตาแรงกว่ายิงตัว</li></ol>`;
 
 export const HOME_SCREEN_HTML = `<p>iPhone ซ่อนแถบ Safari ให้เฉพาะเว็บที่เปิดจากหน้าจอโฮม</p>
@@ -305,7 +305,7 @@ export const HOME_SCREEN_HTML = `<p>iPhone ซ่อนแถบ Safari ให�
   <li>กดปุ่มแชร์ ${ICONS.share} ของ Safari</li>
   <li>เลื่อนหา <b>เพิ่มไปยังหน้าจอโฮม</b> (Add to Home Screen)</li>
   <li>ถ้ามีตัวเลือก <b>เปิดเป็นเว็บแอป</b> (Open as Web App) ให้เปิดไว้ แล้วกดเพิ่ม</li>
-  <li>เปิดเกมจากไอคอน <b>แปล๊บ</b> แล้วหมุนเครื่องเป็นแนวนอน</li></ol>`;
+  <li>เปิดเกมจากไอคอน <b>Real war</b> แล้วหมุนเครื่องเป็นแนวนอน</li></ol>`;
 
 // ---- โหลดและปัญหา ----
 

@@ -660,21 +660,31 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   background: rgb(255 255 255 / 0.94);
   pointer-events: none;
 }
-.self strong {
+.self-count {
   align-self: stretch;
   display: grid;
   place-items: center;
-  min-width: 74px;
-  padding: 0 18px 0 12px;
+  grid-auto-flow: column;
+  gap: 6px;
+  min-width: 96px;
+  padding: 0 20px 0 10px;
   font-size: 1.7rem;
   color: #fff;
   background: var(--ink);
   clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
   font-variant-numeric: tabular-nums;
 }
-.self-bar { width: clamp(70px, 13vw, 130px); height: 18px; margin: 0 22px 0 8px; transform: skewX(-17deg); background: #c4cad0; }
-.self-bar i { display: block; height: 100%; width: calc(var(--hp) * 100%); background: linear-gradient(#3a4148, var(--ink)); transition: width 160ms; }
-.self.low strong { background: var(--alarm); }
+.self-count strong { font-weight: 600; }
+.self-count svg { width: 22px; height: 22px; color: var(--accent); }
+.self-life { display: grid; gap: 1px; margin: 0 22px 0 6px; font-size: 0.8rem; font-weight: 600; line-height: 1.35; color: var(--sub); }
+.self-life span { padding-left: 5px; }
+.self-bar { position: relative; width: clamp(84px, 15vw, 150px); height: 14px; transform: skewX(-17deg); background: #c4cad0; }
+.self-bar :is(i, b) { position: absolute; inset: 0 auto 0 0; width: calc(var(--hp) * 100%); }
+.self-bar i { background: linear-gradient(#3a4148, var(--ink)); transition: width 160ms; }
+/* เลือดที่เพิ่งเสียไป ค้างเป็นสีส้มครู่หนึ่งแล้วหดตาม */
+.self-bar b { background: var(--accent); transition: width 500ms 350ms; }
+.self.low .self-count { background: var(--alarm); }
+.self.low .self-count svg { color: #fff; }
 .self.low .self-bar i { background: linear-gradient(#ff7a40, var(--accent)); }
 .in-room .debug { top: calc(var(--safe-t) + 56px); left: var(--safe-l); }
 
@@ -844,6 +854,9 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   .screen-home::before { background: linear-gradient(180deg, #eef1f3d9, #eef1f300 22% 60%, #eef1f3d9 82%); }
   .splash-text { padding: 0 0 6vh; }
   .splash-text .logo { width: 60vw; }
+  .topbar { gap: 10px; }
+  .topbar .logo { flex: 0 1 190px; min-width: 0; height: auto; }
+  .topbar nav { flex: none; }
   .screen-safety .agree { width: 100%; }
   .stats { grid-template-columns: repeat(4, auto); justify-self: stretch; align-self: end; }
   .stats div { min-width: 0; padding-inline: 10px; }
