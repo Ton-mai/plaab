@@ -23,7 +23,7 @@ export class Clips {
   show(onClose: () => void = () => {}): HTMLDialogElement | null {
     const clip = this.kept.at(-1);
     if (!clip || this.dialog?.isConnected) return null;
-    const { file, ms } = clip;
+    const { file, ms, poster } = clip;
     const url = URL.createObjectURL(file);
     let saved = false;
     let sure = false;
@@ -43,6 +43,7 @@ export class Clips {
     video.addEventListener('loadedmetadata', () => {
       if (Number.isFinite(video.duration)) body.querySelector('.clip-side span')!.textContent = minutes(video.duration * 1000);
     });
+    video.poster = poster;
     video.src = url;
     const status = body.querySelector('[role=status]')!;
     const [save, send, drop] = ['save', 'send', 'drop'].map((id) => body.querySelector<HTMLButtonElement>(`[data-id=${id}]`)!) as [HTMLButtonElement, HTMLButtonElement, HTMLButtonElement];

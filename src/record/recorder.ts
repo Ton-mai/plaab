@@ -10,6 +10,8 @@ import { Picture } from './picture';
 export interface Clip {
   file: File;
   ms: number;
+  /** ภาพสุดท้ายของคลิป iPhone ไม่แสดงภาพของวิดีโอจนกว่าจะกดเล่น */
+  poster: string;
 }
 
 interface Take {
@@ -130,11 +132,12 @@ export class Recorder {
         recorder.stop();
       });
     }
+    const poster = picture.canvas.toDataURL('image/jpeg', 0.7);
     picture.end();
     endSound();
     for (const track of recorder.stream.getTracks()) track.stop();
     const type = (recorder.mimeType || 'video/mp4').split(';')[0]!;
     const file = new File(chunks, clipName(new Date(), type), { type });
-    return file.size > 0 && take.ms > 0 ? { file, ms: take.ms } : null;
+    return file.size > 0 && take.ms > 0 ? { file, ms: take.ms, poster } : null;
   }
 }
