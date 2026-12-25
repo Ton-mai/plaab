@@ -23,6 +23,12 @@ const AFTERMATH: Readonly<Record<GunId, Aftermath>> = {
 /** รอไฟล์เสียงไม่เกินเท่านี้ เน็ตช้าก็เข้าเกมไปก่อน เสียงจะตามมาเอง */
 const PATIENCE_MS = 4000;
 
+export interface SoundTap {
+  stream: MediaStream;
+  alive: () => boolean;
+  end: () => void;
+}
+
 /** เสียงปืนและชิ้นส่วนอัดจากของจริง (recordings.ts) เสียงแจ้งเตือนสร้างจากโค้ด */
 export class Sound {
   private ctx: AudioContext | null = null;
@@ -75,13 +81,17 @@ export class Sound {
     if (this.guns) this.guns.gain.value = muted ? 0 : CONFIG.fx.gunVolume;
   }
 
-  /** แยกเสียงเกมอีกสายไปใส่คลิป */
-  tap(): { stream: MediaStream; end: () => void } | null {
+  /**
+   * แยกเสียงเกมอีกสายไปใส่คลิป
+   * alive: เสียงไหลจริงหรือยัง ดูนาฬิกาเสียงด้วย เพราะ iPhone อาจบอกว่าทำงานอยู่ทั้งที่ค้าง ถ้าหลับอยู่จะปลุกให้
+   */
+  tap(): SoundTap | null {
     const { ctx, end } = this;
     if (!ctx || !end) return null;
     const out = ctx.createMediaStreamDestination();
     end.connect(out);
-    return { stream: out.stream, end: () => end.disconnect(out) };
+    const from = ctx.currentTime;
+    return { stream: out.stream, alive: () => this.awake() && ctx.currentTime > from, end: () => end.disconnect(out) };
   }
 
   /** โหลดเสียงของปืนกระบอกนี้ให้ครบก่อนเริ่มเล่น */

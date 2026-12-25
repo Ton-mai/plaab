@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 import { clipName, clipSize, minutes, pickFormat } from '../core/clip';
-import type { Sound } from '../fx/audio';
+import type { Sound, SoundTap } from '../fx/audio';
 import type { GunView } from '../gun/view';
 import { quality } from '../quality';
 import type { Hud } from '../ui/hud';
@@ -25,11 +25,13 @@ interface Take {
   seenAt: number;
   /** เริ่มอัดได้ตั้งแต่เวลานี้ */
   readyAt: number;
-  endSound: () => void;
+  audio: SoundTap | null;
 }
 
 /** ปืนวาดคนละจังหวะกับเกม รอเท่านี้ให้ภาพมาครบก่อน ไม่อย่างนั้นคลิปจะขึ้นต้นด้วยจอดำหรือไม่มีปืน */
 const REHEARSAL_MS = 250;
+/** ระบบเสียงยังหลับอยู่ (เพิ่งรับสาย สลับแอป หรือเครื่องหนัก) รอให้ตื่นได้อีกเท่านี้ */
+const SOUND_PATIENCE_MS = 1000;
 
 /** อัดภาพในเกมพร้อมป้ายและเสียงเกม เก็บไว้ในเครื่องเท่านั้น เริ่มอัดเมื่อผู้เล่นกดเอง ไม่ใช้ไมค์ */
 export class Recorder {
@@ -62,7 +64,7 @@ export class Recorder {
     try {
       const stream = new MediaStream([...picture.canvas.captureStream().getVideoTracks(), ...(audio?.stream.getAudioTracks() ?? [])]);
       const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: videoBits, audioBitsPerSecond: soundBits });
-      const take: Take = { recorder, picture, chunks: [], ms: 0, drawnAt: 0, frameMs: 0, seenAt: Infinity, readyAt: performance.now() + REHEARSAL_MS, endSound: () => audio?.end() };
+      const take: Take = { recorder, picture, chunks: [], ms: 0, drawnAt: 0, frameMs: 0, seenAt: Infinity, readyAt: performance.now() + REHEARSAL_MS, audio };
       recorder.addEventListener('dataavailable', ({ data }) => data.size > 0 && take.chunks.push(data));
       // เครื่องหยุดอัดเอง เช่น หน่วยความจำไม่พอ เก็บส่วนที่ได้ไว้
       for (const type of ['error', 'stop']) recorder.addEventListener(type, () => this.take === take && this.onCut());
@@ -89,8 +91,9 @@ export class Recorder {
     if (gap < 1000 / (take.frameMs > CONFIG.graphics.smoothMs ? lightFps : fps) - 5) return;
     take.drawnAt = now;
     take.picture.draw(now, zoom, aim);
+    const heard = take.audio?.alive() ?? false;
     if (take.recorder.state === 'inactive') {
-      if (now >= take.readyAt) this.roll(take);
+      if (now >= take.readyAt + (heard || !take.audio ? 0 : SOUND_PATIENCE_MS)) this.roll(take, heard);
       return;
     }
     const before = minutes(take.ms);
@@ -100,7 +103,10 @@ export class Recorder {
     if (take.ms >= CONFIG.clip.maxMs) this.onCut();
   }
 
-  private roll(take: Take): void {
+  private roll(take: Take, heard: boolean): void {
+    const { stream } = take.recorder;
+    // ตัวอัดรอเสียงที่ไม่มาแล้วทิ้งภาพช่วงนั้น อัดแบบไม่มีเสียงดีกว่าคลิปขาด
+    if (!heard) for (const track of stream.getAudioTracks()) stream.removeTrack(track);
     try {
       take.recorder.start(CONFIG.clip.pieceMs);
     } catch (error) {
@@ -125,7 +131,7 @@ export class Recorder {
     if (!take) return null;
     this.take = null;
     this.hud.setRecording(null);
-    const { recorder, picture, chunks, endSound } = take;
+    const { recorder, picture, chunks, audio } = take;
     if (recorder.state !== 'inactive') {
       await new Promise<void>((done) => {
         recorder.addEventListener('stop', () => done(), { once: true });
@@ -134,7 +140,7 @@ export class Recorder {
     }
     const poster = picture.canvas.toDataURL('image/jpeg', 0.7);
     picture.end();
-    endSound();
+    audio?.end();
     for (const track of recorder.stream.getTracks()) track.stop();
     const type = (recorder.mimeType || 'video/mp4').split(';')[0]!;
     const file = new File(chunks, clipName(new Date(), type), { type });
