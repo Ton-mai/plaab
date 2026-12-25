@@ -25,6 +25,10 @@ export class Game {
   private fps = 0;
 
   private popups: Popup[] = [];
+  /** ดาเมจรวมของนัดที่โดนต่อกัน */
+  private streak = { total: 0, hits: 0, at: -Infinity };
+  /** นัดที่ขึ้นกากบาทไปแล้วแต่ยังไม่รู้ดาเมจ */
+  private felt: number[] = [];
   private beamUntil = 0;
   /** จุดที่กระสุนลง ลูกซองมีหลายจุด */
   private impacts: Impact[] = [];
@@ -226,7 +230,11 @@ export class Game {
     this.beamUntil = now + CONFIG.fx.beamMs;
     this.land(this.gun === 'laser' ? 'laser' : (zone ?? 'wall'), now);
     this.hud.recoil();
-    if (!outcome.damage) vibrate('fire');
+    if (outcome.felt) {
+      this.felt.push(now);
+      this.hud.hit(outcome.felt);
+    }
+    if (!outcome.damage) vibrate(outcome.felt ? 'hit' : 'fire');
     if (outcome.text) this.report(outcome);
   }
 
@@ -247,16 +255,23 @@ export class Game {
   report({ text, tone, damage, sound, log }: ShotOutcome): void {
     this.lastShot = log;
     this.hud.say(text, tone);
-    if (damage) vibrate('hit');
     if (sound) this.sound[sound]();
     if (!damage) return;
-    this.hud.hit(damage.zone);
+    const now = performance.now();
+    this.felt = this.felt.filter((at) => now - at < CONFIG.fx.feltMs);
+    if (this.felt.shift() === undefined) {
+      vibrate('hit');
+      this.hud.hit(damage.zone);
+    }
+    const { streak } = this;
+    const running = now - streak.at < CONFIG.fx.streakMs;
+    this.streak = { total: damage.amount + (running ? streak.total : 0), hits: running ? streak.hits + 1 : 1, at: now };
     this.popups.push({
       text: `-${damage.amount}`,
       color: damage.zone === 'head' ? COLORS.accent : COLORS.white,
       // เลื่อนตำแหน่งนิดหน่อย ยิงรัวแล้วตัวเลขไม่ทับกัน
       at: { x: this.overlay.centre.x + Math.random() * 44 - 14, y: this.overlay.centre.y + Math.random() * 28 - 14 },
-      bornAt: performance.now(),
+      bornAt: now,
     });
   }
 
@@ -295,6 +310,7 @@ export class Game {
     }
     for (const impact of this.impacts) overlay.impact(impact, now);
     for (const p of this.popups) overlay.popup(p, now);
+    if (this.streak.hits > 1) overlay.tally(this.streak.total, now - this.streak.at);
   };
 
   private draw(now: number): void {

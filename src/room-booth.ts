@@ -1,20 +1,19 @@
 import type { Booth, ShotOutcome } from './booth';
 import { CONFIG } from './config';
-import { turnBetween, type Rect } from './core/geometry';
+import { turnBetween } from './core/geometry';
 import type { GunSpec } from './core/guns';
 import type { MatchEvent, Phase, PlayerView } from './core/match';
 import { focalLength } from './core/orientation';
 import type { Sense } from './core/recognizer';
 import { byScore, sideOf } from './core/rules';
 import type { ShotResult, Zone } from './core/shooting';
-import { Spotter } from './core/spotter';
-import type { Track } from './core/tracker';
+import { Spotter, type Eye } from './core/spotter';
 import type { FirstAid } from './first-aid';
 import type { Sound } from './fx/audio';
 import { vibrate } from './fx/haptics';
 import type { Game } from './game';
 import type { Room } from './net/room';
-import { describeShot, isMiss, PeopleWatcher, SecondLook, type Person } from './people-watcher';
+import { describeShot, isFaint, isMiss, PeopleWatcher, SecondLook, type Person } from './people-watcher';
 import type { Hud } from './ui/hud';
 import type { Overlay } from './ui/overlay';
 import { SEATS, TEAMS } from './ui/pictures';
@@ -59,11 +58,13 @@ export class RoomBooth implements Booth {
     private readonly aid: FirstAid,
   ) {
     this.others = room.state.players.filter((p) => p.id !== room.me).map((p) => p.id);
-    this.spotter = new Spotter(this.others, body.shifts);
+    this.spotter = new Spotter(this.others, body.shifts, room.me);
     this.watcher = new PeopleWatcher(hud.video, view, detector, {
       gun,
+      lookEveryMs: CONFIG.scan.lookEveryMs,
       personOf: (track, now) => this.personOf(track.id, now),
-      onDetect: (tracks, capturedAt, region) => this.look(tracks, capturedAt, region),
+      onFind: (tracker, at, region) => this.spotter.see(tracker, this.eyeAt(at), { centreX: hud.video.videoWidth / 2, left: region.x, right: region.x + region.width }, at),
+      onStudy: (tracker, at, studied) => this.spotter.study(tracker, studied, this.eyeAt(at), at),
       onForget: (ids) => this.spotter.forget(ids),
       gazeAt: (time) => this.body.heading.gaze(time),
     });
@@ -114,7 +115,7 @@ export class RoomBooth implements Booth {
 
   private personOf(trackId: number, now: number): Person {
     const player = this.whoIs(trackId, now);
-    if (!player) return { id: -trackId, hp: 0, out: false, unsure: true, reviving: null };
+    if (!player) return { id: -trackId, hp: 0, out: false, unsure: true, outsider: this.spotter.outsider(trackId, now), reviving: null };
     const note = this.shielded(player, now);
     return { id: player.id, name: player.name, hp: player.hp, out: note !== '', reviving: player.hp <= 0 ? 0 : null, note: note || undefined };
   }
@@ -211,21 +212,16 @@ export class RoomBooth implements Booth {
 
   // ---- เซนเซอร์ ----
 
-  private look(tracks: readonly Track[], capturedAt: number, region: Rect): void {
+  /** กล้องของเราตอนถ่ายเฟรมนั้น */
+  private eyeAt(capturedAt: number): Eye {
     const { videoWidth: width, videoHeight: height } = this.hud.video;
-    this.spotter.see(
-      tracks,
-      {
-        yaw: this.body.heading.gaze(capturedAt - CONFIG.recognition.cameraLagMs)?.yaw ?? null,
-        north: this.body.heading.north,
-        zero: this.body.heading.zero,
-        focalPx: focalLength({ width, height }, CONFIG.camera.longSideFov),
-        centreX: width / 2,
-        left: region.x,
-        right: region.x + region.width,
-      },
-      capturedAt,
-    );
+    const { heading } = this.body;
+    return {
+      yaw: heading.gaze(capturedAt - CONFIG.recognition.cameraLagMs)?.yaw ?? null,
+      north: heading.north,
+      zero: heading.zero,
+      focalPx: focalLength({ width, height }, CONFIG.camera.longSideFov),
+    };
   }
 
   private tellSense(now: number): void {
@@ -265,12 +261,12 @@ export class RoomBooth implements Booth {
     }
     const result = this.watcher.judge(now);
     const log = describeShot(result);
-    if (result.hit) {
+    if (result.hit && result.clear) {
       this.room.fire(shot, result.targetId, result.zone);
-      return { text: '', tone: 'plain', log };
+      return { text: '', tone: 'plain', felt: result.zone, log };
     }
     this.room.fire(shot, null, 'body');
-    if (isMiss(result)) this.late.add(now, (later) => this.settle(shot, later));
+    if (isMiss(result) || isFaint(result)) this.late.add(now, (later) => this.settle(shot, later));
     else this.settle(shot, result);
     return { text: '', tone: 'plain', log };
   }

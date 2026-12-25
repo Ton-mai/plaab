@@ -1,9 +1,11 @@
 import { CONFIG } from '../config';
 import { Doubt } from '../core/doubt';
 import type { Rect } from '../core/geometry';
+import type { Plan } from '../core/scanner';
+import { decodeBoxes } from '../core/tracker';
 import { saveSettings, settings } from '../settings';
 import { openLink, type Link } from './link';
-import type { Delegate, EngineOptions, EngineResult } from './pose-engine';
+import type { Delegate, EngineOptions, EngineResult } from './engine';
 
 export interface DetectorInfo {
   thread: 'worker' | 'main';
@@ -13,10 +15,10 @@ export interface DetectorInfo {
 export interface Detector {
   readonly info: DetectorInfo;
   /** ส่งได้ทีละเฟรม ถ้าเฟรมก่อนยังไม่เสร็จจะต่อคิว */
-  detect(video: HTMLVideoElement, region: Rect): Promise<Detection>;
+  detect(video: HTMLVideoElement, plan: Plan): Promise<Detection>;
 }
 
-export interface Detection extends EngineResult {
+export interface Detection extends EngineResult, Pick<Plan, 'job'> {
   /** ส่วนของวิดีโอที่ถูกตรวจ ใช้แปลงพิกัดกลับ */
   region: Rect;
 }
@@ -30,7 +32,8 @@ export interface DetectorPreferences {
 export async function createDetector(prefs: DetectorPreferences = {}): Promise<Detector> {
   const base = {
     wasmBase: new URL('mediapipe', document.baseURI).href,
-    modelUrl: new URL('models/pose_landmarker_lite.task', document.baseURI).href,
+    finderUrl: new URL('models/ssd_mobilenet_v2.tflite', document.baseURI).href,
+    poserUrl: new URL('models/pose_landmarker_lite.task', document.baseURI).href,
     delegate: prefs.delegate,
   };
   const canUseWorker = typeof Worker !== 'undefined' && typeof createImageBitmap !== 'undefined';
@@ -44,6 +47,9 @@ export async function createDetector(prefs: DetectorPreferences = {}): Promise<D
   return createMainThreadDetector({ ...base, useModule: false });
 }
 
+/** เบราว์เซอร์รุ่นไหนกับโมเดลตัวไหนที่พิสูจน์แล้ว เปลี่ยนโมเดลหาคนต้องพิสูจน์ใหม่ */
+const PROVEN = `ssd ${navigator.userAgent}`;
+
 class WorkerDetector implements Detector {
   /** ออกจากเกมแล้วเข้าใหม่เร็ว ๆ เฟรมค้างของเกมก่อนต้องจบก่อน */
   private last: Promise<unknown> = Promise.resolve();
@@ -52,7 +58,7 @@ class WorkerDetector implements Detector {
   private witness: Link | null = null;
   private asking = false;
   /** เคยพิสูจน์แล้วว่า GPU ใช้ได้กับเบราว์เซอร์รุ่นนี้ ไม่ต้องสงสัยอีก */
-  private canAsk = settings.gpuWorksOn !== navigator.userAgent;
+  private canAsk = settings.gpuWorksOn !== PROVEN;
   /** พิสูจน์แล้วว่าดีกว่าตัวหลัก เริ่มใช้เฟรมถัดไป */
   private better: Link | null = null;
 
@@ -67,25 +73,24 @@ class WorkerDetector implements Detector {
     return new WorkerDetector(link, options, { thread: 'worker', delegate: link.delegate });
   }
 
-  detect(video: HTMLVideoElement, region: Rect): Promise<Detection> {
-    const result = this.last.then(() => this.send(video, region));
+  detect(video: HTMLVideoElement, plan: Plan): Promise<Detection> {
+    const result = this.last.then(() => this.send(video, plan));
     this.last = result.catch(() => {});
     return result;
   }
 
-  private async send(video: HTMLVideoElement, region: Rect): Promise<Detection> {
+  private async send(video: HTMLVideoElement, { job, region }: Plan): Promise<Detection> {
     // GPU ค้างหรือพังครั้งหนึ่งแล้วมักเป็นอีก ใช้ CPU ไปเลย
     if (this.better || this.link.broken) {
       this.link.close();
-      const spare = this.better ?? (this.asking ? null : this.witness);
-      if (spare === this.witness) this.witness = null;
+      this.link = this.better ?? (await openLink({ ...this.options, delegate: 'CPU' }));
       this.better = null;
-      this.link = spare ?? (await openLink({ ...this.options, delegate: 'CPU' }));
       this.info.delegate = this.link.delegate;
     }
-    const result = await this.link.run(await captureFrame(video, region));
-    if (this.link.delegate === 'GPU') this.check(video, result.turns.length > 0);
-    return { ...result, region };
+    const result = await this.link.run(job, await captureFrame(video, region));
+    // ตัวดูท่าทางไม่เห็นใครเป็นเรื่องปกติ เช่น คนหันหลังอยู่ชิดจอ จึงเทียบเฉพาะตัวหาคน
+    if (this.link.delegate === 'GPU' && job === 'find') this.check(video, sawSomeone(result));
+    return { ...result, job, region };
   }
 
   /** GPU ไม่เห็นใครนาน ให้ CPU ดูภาพตอนนี้ด้วย ถ้า CPU เห็นคนซ้ำ ๆ เปลี่ยนไปใช้ CPU */
@@ -96,7 +101,7 @@ class WorkerDetector implements Detector {
     if (!this.canAsk) return;
     if (this.doubt.over) {
       this.canAsk = false;
-      saveSettings({ gpuWorksOn: navigator.userAgent });
+      saveSettings({ gpuWorksOn: PROVEN });
       if (!this.asking) this.dismiss();
     } else if (!seen && !this.asking && this.doubt.shouldAsk(performance.now())) void this.ask(video);
   }
@@ -104,14 +109,14 @@ class WorkerDetector implements Detector {
   private async ask(video: HTMLVideoElement): Promise<void> {
     this.asking = true;
     try {
-      this.witness ??= await openLink({ ...this.options, delegate: 'CPU' });
+      this.witness ??= await openLink({ ...this.options, poserUrl: null, delegate: 'CPU' });
       const whole = { x: 0, y: 0, width: video.videoWidth, height: video.videoHeight };
       if (!whole.width) return;
-      const { turns } = await this.witness.run(await captureFrame(video, whole));
-      if (!this.doubt.answer(turns.length > 0)) return;
+      const seen = sawSomeone(await this.witness.run('find', await captureFrame(video, whole)));
+      if (!this.doubt.answer(seen)) return;
       console.warn('GPU ไม่เห็นคนที่ CPU เห็น เปลี่ยนไปใช้ CPU');
-      this.better = this.witness;
-      this.witness = null;
+      // พยานหาคนได้อย่างเดียว ตัวที่จะใช้จริงต้องดูท่าทางได้ด้วย
+      this.better = await openLink({ ...this.options, delegate: 'CPU' });
     } catch (error) {
       console.warn('ให้ CPU ช่วยดูไม่ได้', error);
       this.canAsk = false;
@@ -128,25 +133,25 @@ class WorkerDetector implements Detector {
   }
 }
 
+/** เห็นชัดพอจะเป็นเป้าได้ */
+const sawSomeone = ({ boxes }: EngineResult) => decodeBoxes(boxes).some((f) => f.score >= CONFIG.tracking.newScore);
+
 async function createMainThreadDetector(options: EngineOptions): Promise<Detector> {
-  const { PoseEngine } = await import('./pose-engine');
-  const engine = await PoseEngine.create(options);
+  const { Engine } = await import('./engine');
+  const engine = await Engine.create(options);
   const info: DetectorInfo = { thread: 'main', delegate: engine.delegate };
   return {
     info,
-    async detect(video, wanted) {
-      // เครื่องเก่าที่ไม่มี createImageBitmap ตรวจได้แต่ทั้งภาพ
-      const canCrop = typeof createImageBitmap !== 'undefined';
-      const region = canCrop ? wanted : { x: 0, y: 0, width: video.videoWidth, height: video.videoHeight };
-      const frame = canCrop ? await captureFrame(video, region) : video;
+    async detect(video, { job, region }) {
+      const frame = await captureFrame(video, region);
       try {
-        return { ...engine.detect(frame), region };
+        return { ...engine.run(job, frame), job, region };
       } catch (error) {
         await engine.fallBackToCpu();
         info.delegate = engine.delegate;
         throw error;
       } finally {
-        if ('close' in frame) frame.close();
+        frame.close();
       }
     },
   };

@@ -1,4 +1,5 @@
-import type { Point, Rect } from './geometry';
+import { CONFIG } from '../config';
+import { contains, turnBetween, type Point, type Rect } from './geometry';
 
 export interface PosePoint extends Point {
   visibility: number;
@@ -33,6 +34,10 @@ export const LM = {
   rightToe: 32,
 } as const;
 
+/** สองไหล่ สองสะโพก */
+const TRUNK = [LM.leftShoulder, LM.rightShoulder, LM.leftHip, LM.rightHip] as const;
+const WHOLE: Rect = { x: 0, y: 0, width: 1, height: 1 };
+
 /** เส้นเชื่อมสำหรับวาดในโหมด debug */
 export const BONES: ReadonlyArray<readonly [number, number]> = [
   [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
@@ -59,10 +64,16 @@ export function decodePoses(data: Float32Array, region: Rect): Pose[] {
 }
 
 /**
- * อกหันไปทางไหนจากแนวไหล่สามมิติของ MediaPipe เรเดียน 0 คือหันหากล้อง บวกคือหันไปทางขวาของภาพ
- * @param world จุดร่างกายหน่วยเมตร +x ขวาของภาพ +z ออกห่างจากกล้อง
+ * อกหันไปทางไหน จากจุดสามมิติของโมเดล เรเดียน 0 คือหันหากล้อง บวกคือหันไปทางขวาของภาพ
+ * NaN คือเชื่อไม่ได้ ตอนอยู่ใกล้จนเห็นแค่บางส่วน โมเดลเดาท่าทางส่วนที่เหลือเอง วัดจากภาพจริงแล้วผิดบ่อยเมื่อ
+ * ไหล่ข้างใดอยู่นอกภาพ สะโพกอยู่สูงกว่าไหล่ หรือไหล่กับสะโพกบิดคนละทาง
+ * @param seen จุดเดียวกันในภาพ สัดส่วน 0-1 ของภาพที่ส่งไปตรวจ
  */
-export function chestTurn(world: readonly { x: number; z: number }[] | undefined): number {
-  const [l, r] = [world?.[LM.leftShoulder], world?.[LM.rightShoulder]];
-  return l && r ? Math.atan2(l.z - r.z, l.x - r.x) : NaN;
+export function chestTurn(world: readonly { x: number; y: number; z: number }[] | undefined, seen: readonly Point[] | undefined): number {
+  const [ls, rs, lh, rh] = TRUNK.map((i) => world?.[i]);
+  if (!ls || !rs || !lh || !rh || !seen) return NaN;
+  const inside = [LM.leftShoulder, LM.rightShoulder].every((i) => contains(WHOLE, seen[i]!));
+  const chest = Math.atan2(ls.z - rs.z, ls.x - rs.x);
+  const twist = Math.abs(turnBetween(chest, Math.atan2(lh.z - rh.z, lh.x - rh.x)));
+  return inside && lh.y + rh.y > ls.y + rs.y && twist < CONFIG.hitbox.maxTwist * (Math.PI / 180) ? chest : NaN;
 }

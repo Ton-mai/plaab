@@ -66,45 +66,24 @@ export function videoRectToView(r: Rect, t: CoverTransform): Rect {
   return { x, y, width: r.width * t.scale, height: r.height * t.scale };
 }
 
-export function videoCapsuleToView({ a, b, radius }: Capsule, t: CoverTransform): Capsule {
-  return { a: videoToView(a, t), b: videoToView(b, t), radius: radius * t.scale };
-}
-
 export function contains(r: Rect, p: Point): boolean {
   return p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
 }
 
-/** ระยะจากจุดถึงขอบกรอบที่ใกล้ที่สุด อยู่ในกรอบได้ 0 */
-export function distanceToRect(r: Rect, p: Point): number {
-  const dx = Math.max(r.x - p.x, 0, p.x - (r.x + r.width));
-  const dy = Math.max(r.y - p.y, 0, p.y - (r.y + r.height));
-  return Math.hypot(dx, dy);
+/** จุดนี้อยู่ลึกเข้าไปในกรอบแค่ไหน ติดลบคืออยู่นอกกรอบ */
+export function depthInRect(r: Rect, p: Point): number {
+  const dx = Math.min(p.x - r.x, r.x + r.width - p.x);
+  const dy = Math.min(p.y - r.y, r.y + r.height - p.y);
+  return dx >= 0 && dy >= 0 ? Math.min(dx, dy) : -Math.hypot(Math.min(0, dx), Math.min(0, dy));
 }
 
-/** แท่งหัวมนรอบเส้น a-b */
-export interface Capsule {
-  a: Point;
-  b: Point;
-  radius: number;
-}
-
-/** ระยะจากจุดถึงผิวแท่ง อยู่ข้างในได้ 0 */
-export function distanceToCapsule({ a, b, radius }: Capsule, p: Point): number {
-  const [dx, dy] = [b.x - a.x, b.y - a.y];
-  const length = dx * dx + dy * dy;
-  const along = length === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length));
-  return Math.max(0, distance(p, { x: a.x + dx * along, y: a.y + dy * along }) - radius);
-}
-
-export function union(a: Rect, b: Rect): Rect {
-  const x = Math.min(a.x, b.x);
-  const y = Math.min(a.y, b.y);
-  return {
-    x,
-    y,
-    width: Math.max(a.x + a.width, b.x + b.width) - x,
-    height: Math.max(a.y + a.height, b.y + b.height) - y,
-  };
+/** ส่วนที่สองกรอบทับกัน */
+export function overlap(a: Rect, b: Rect): Rect | null {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const width = Math.min(a.x + a.width, b.x + b.width) - x;
+  const height = Math.min(a.y + a.height, b.y + b.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
 }
 
 export function distance(a: Point, b: Point): number {
@@ -130,16 +109,4 @@ export interface Gaze {
 export interface Lens {
   focalPx: number;
   centre: Point;
-}
-
-/** ของที่อยู่ตรงจุด p ตอนกล้องหันแบบ from จะไปอยู่ตรงไหนในภาพเมื่อกล้องหันแบบ to */
-export function afterTurn(p: Point, from: Gaze, to: Gaze, { focalPx, centre }: Lens): Point {
-  const shift = (offset: number, turn: number) => {
-    const angle = Math.atan(offset / focalPx) + turn;
-    return focalPx * Math.tan(Math.max(-1.45, Math.min(1.45, angle)));
-  };
-  return {
-    x: centre.x + shift(p.x - centre.x, turnBetween(to.yaw, from.yaw)),
-    y: centre.y + shift(p.y - centre.y, to.tilt - from.tilt),
-  };
 }

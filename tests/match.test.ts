@@ -296,11 +296,11 @@ describe('ข้อความระหว่างเครื่อง', () =
   });
 
   it('เซนเซอร์: ตัวเลขจริงผ่าน ค่าเพี้ยนถูกทิ้ง', () => {
-    const sense = { yaw: -1.2, north: 0.5, zero: 77, halfFov: 0.57, walking: 0.4, sees: [{ bearing: 2.1, range: 3.4 }] };
+    const sense = { yaw: -1.2, north: 0.5, zero: 77, halfFov: 0.57, walking: 0.4, sees: [{ bearing: 2.1, range: 3.4 }, { bearing: -1, range: 1.2, id: 3 }] };
     expect(parseToHost({ type: 'sense', sense: { ...sense, extra: 'x' } })).toEqual({ type: 'sense', sense });
     expect(parseToGuest({ type: 'sense', id: 2, sense: { ...sense, yaw: null, north: null, walking: null } })).toEqual({ type: 'sense', id: 2, sense: { ...sense, yaw: null, north: null, walking: null } });
     for (const bad of [
-      { ...sense, yaw: NaN }, { ...sense, yaw: '1' }, { ...sense, north: 99 }, { ...sense, zero: undefined }, { ...sense, walking: 2 }, { ...sense, halfFov: -1 }, { ...sense, sees: [{ bearing: 1, range: 0 }] }, { ...sense, sees: Array(9).fill(sense.sees[0]) },
+      { ...sense, yaw: NaN }, { ...sense, yaw: '1' }, { ...sense, north: 99 }, { ...sense, zero: undefined }, { ...sense, walking: 2 }, { ...sense, halfFov: -1 }, { ...sense, sees: [{ bearing: 1, range: 0 }] }, { ...sense, sees: [{ bearing: 1, range: 2, id: 'x' }] }, { ...sense, sees: Array(9).fill(sense.sees[0]) },
     ]) expect(parseToHost({ type: 'sense', sense: bad })).toBeNull();
   });
 

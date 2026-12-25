@@ -1,12 +1,12 @@
 import { CONFIG } from '../config';
 import { isGun, LARGEST_MAGAZINE, type GunId } from './guns';
 import { cleanName, type JoinRefusal, type MatchEvent, type Phase, type PlayerView, type Snapshot } from './match';
-import type { Sense } from './recognizer';
+import type { Glimpse, Sense } from './recognizer';
 import { isMinutes, type Score, type Team } from './rules';
 import type { Zone } from './shooting';
 
 /** เปลี่ยนเมื่อข้อความเข้ากันไม่ได้กับเวอร์ชันก่อน */
-export const PROTOCOL = 7;
+export const PROTOCOL = 8;
 
 export type ToHost =
   | { type: 'hello'; version: number; token: string; name: string }
@@ -142,14 +142,15 @@ function parseScore(raw: unknown): Score | null {
 }
 
 function parseSense(raw: unknown): Sense | null {
-  if (!isObject(raw) || !Array.isArray(raw.sees) || raw.sees.length > CONFIG.detector.numPoses || !within(raw.halfFov, 0, 1.6)) return null;
+  if (!isObject(raw) || !Array.isArray(raw.sees) || raw.sees.length > CONFIG.recognition.maxSees || !within(raw.halfFov, 0, 1.6)) return null;
   if (raw.yaw !== null && !within(raw.yaw, -10, 10)) return null;
   if ((raw.north !== null && !within(raw.north, -10, 10)) || !isCount(raw.zero)) return null;
   if (raw.walking !== null && !within(raw.walking, 0, 1)) return null;
-  const sees: { bearing: number; range: number }[] = [];
+  const sees: Glimpse[] = [];
   for (const s of raw.sees as unknown[]) {
     if (!isObject(s) || !within(s.bearing, -20, 20) || !within(s.range, 0.01, 1000)) return null;
-    sees.push({ bearing: s.bearing, range: s.range });
+    if (s.id !== undefined && !isCount(s.id)) return null;
+    sees.push({ bearing: s.bearing, range: s.range, ...(s.id !== undefined && { id: s.id }) });
   }
   return { yaw: raw.yaw, north: raw.north, zero: raw.zero, halfFov: raw.halfFov, walking: raw.walking, sees };
 }

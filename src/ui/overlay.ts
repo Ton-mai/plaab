@@ -343,6 +343,18 @@ export class Overlay {
     this.ctx.globalAlpha = 1;
   }
 
+  /** ดาเมจรวมของนัดที่โดนต่อกัน อยู่กับที่ข้างเป้า เด้งนิดหนึ่งทุกครั้งที่เพิ่ม */
+  tally(total: number, ageMs: number): void {
+    const { streakMs } = CONFIG.fx;
+    if (ageMs >= streakMs) return;
+    const { x, y } = this.centre;
+    const bump = this.reducedMotion.matches ? 0 : Math.max(0, 1 - ageMs / 120);
+    this.ctx.globalAlpha = Math.min(1, (3 * (streakMs - ageMs)) / streakMs);
+    this.label('รวม', x - 62, y - 30, 'right', 15);
+    this.label(String(total), x - 62, y, 'right', 30 + 6 * bump, COLORS.accent);
+    this.ctx.globalAlpha = 1;
+  }
+
   /** จุดและเส้นร่างกาย สำหรับ debug จุดจางคือความมั่นใจต่ำกว่าเกณฑ์ */
   skeleton(pose: Pose): void {
     const { ctx } = this;

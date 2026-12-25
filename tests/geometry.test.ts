@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { centerCrop, contains, coverTransform, distanceToRect, videoRectToView, videoToView, viewToVideo, zoomTransform } from '../src/core/geometry';
+import { centerCrop, contains, coverTransform, depthInRect, overlap, videoRectToView, videoToView, viewToVideo, zoomTransform } from '../src/core/geometry';
 import { rect } from './helpers';
 
 const hd = { width: 1280, height: 720 };
@@ -86,8 +86,14 @@ describe('rect', () => {
     expect(contains(r, { x: 10, y: 30 })).toBe(true);
     expect(contains(r, { x: 9.9, y: 20 })).toBe(false);
   });
-  it('วัดระยะถึงกรอบ', () => {
-    expect(distanceToRect(r, { x: 20, y: 20 })).toBe(0);
-    expect(distanceToRect(r, { x: 33, y: 34 })).toBe(5);
+  it('อยู่ลึกในกรอบเท่าไร นอกกรอบติดลบเท่าระยะที่พลาด', () => {
+    expect(depthInRect(r, { x: 20, y: 20 })).toBe(10);
+    expect(depthInRect(r, { x: 12, y: 20 })).toBe(2);
+    expect(depthInRect(r, { x: 33, y: 34 })).toBe(-5);
+    expect(depthInRect(r, { x: 20, y: 3 })).toBe(-7);
+  });
+  it('ส่วนที่ทับกัน แค่ขอบชนกันไม่นับ', () => {
+    expect(overlap(r, rect(20, 0, 50, 15))).toEqual(rect(20, 10, 10, 5));
+    expect(overlap(r, rect(30, 10, 5, 5))).toBeNull();
   });
 });

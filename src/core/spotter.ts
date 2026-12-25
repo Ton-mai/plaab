@@ -2,14 +2,17 @@ import { CONFIG } from '../config';
 import { turnBetween } from './geometry';
 import { Recognizer, type Frame, type Sense, type Shifts, type Sighting, type Verdict } from './recognizer';
 import { GaitMeter, rangeOf } from './senses';
-import type { Track } from './tracker';
+import type { Track, Tracker } from './tracker';
 
 /** กล้องของเราตอนถ่ายเฟรมนั้น */
 export interface Eye extends Frame {
   /** null ถ้าก้มเครื่องอยู่ */
   yaw: number | null;
   focalPx: number;
-  /** กลางภาพ และขอบซ้ายขวาของส่วนที่ตรวจ เป็นพิกเซลวิดีโอ */
+}
+
+/** ส่วนของภาพที่หาคนรอบนั้น: กลางภาพ และขอบซ้ายขวาของส่วนที่ตรวจ เป็นพิกเซลวิดีโอ */
+export interface Span {
   centreX: number;
   left: number;
   right: number;
@@ -20,14 +23,17 @@ export class Spotter {
   private readonly recognizer: Recognizer;
   private readonly heard = new Map<number, { at: number; sense: Sense }[]>();
   private readonly gaits = new Map<number, GaitMeter>();
+  private readonly lookedAt = new Map<number, number>();
   /** สิ่งที่กล้องเราเห็นในแต่ละรอบ ส่งให้เพื่อนใช้ระบุตัวเรา ทิศเทียบกับโลก หันกล้องแล้วยังใช้ได้ */
   private views: { at: number; halfFov: number; sees: { trackId: number; bearing: number; range: number }[] }[] = [];
 
   constructor(
     private readonly ids: readonly number[],
     shifts: Shifts = new Map(),
+    /** เราคือผู้เล่นคนไหน */
+    me: number | null = null,
   ) {
-    this.recognizer = new Recognizer(ids, CONFIG.recognition, shifts);
+    this.recognizer = new Recognizer(ids, CONFIG.recognition, shifts, me);
   }
 
   /** เซนเซอร์ของเพื่อนมาถึง */
@@ -37,33 +43,55 @@ export class Spotter {
     this.heard.set(id, log.filter((h) => now - h.at < 2000));
   }
 
-  /** @param capturedAt เวลาที่ถ่ายเฟรม ผลตรวจจับมาถึงช้ากว่านี้เสมอ */
-  see(tracks: readonly Track[], eye: Eye, capturedAt: number): void {
-    const fresh = tracks.filter((t) => t.seenAt === capturedAt);
-    // รอบที่ส่องข้างเดียวไม่ครอบกลางภาพ บอกไม่ได้ว่าใครไม่อยู่
-    const halfFov = Math.atan(Math.max(0, Math.min(eye.centreX - eye.left, eye.right - eye.centreX)) / eye.focalPx);
-    const { yaw } = eye;
-    const sightings = fresh.map((t): Sighting => {
-      const gait = this.gaits.get(t.id) ?? new GaitMeter();
-      this.gaits.set(t.id, gait);
-      gait.add(t.pose, t.box.size, capturedAt);
-      const bearing = (yaw ?? 0) - Math.atan((t.box.center.x - eye.centreX) / eye.focalPx);
-      return {
-        trackId: t.id,
-        bearing,
-        range: rangeOf(t.pose, t.box.size, eye.focalPx),
-        facing: t.turn === null ? null : bearing + Math.PI + t.turn,
-        walking: gait.read(capturedAt),
-        origins: t.origins,
-      };
-    });
-    if (yaw === null) {
+  /**
+   * หาคนเสร็จหนึ่งรอบ
+   * @param at เวลาที่ถ่ายเฟรม ผลตรวจจับมาถึงช้ากว่านี้เสมอ
+   */
+  see(tracker: Tracker, eye: Eye, span: Span, at: number): void {
+    const sightings = this.observe(tracker, eye, at, []);
+    if (eye.yaw === null) {
       this.views = [];
       return;
     }
-    this.views = this.views.filter((v) => capturedAt - v.at < CONFIG.recognition.viewSpanMs);
-    this.views.push({ at: capturedAt, halfFov, sees: sightings.map(({ trackId, bearing, range }) => ({ trackId, bearing, range })) });
-    this.recognizer.observe(sightings, this.ids.map((id) => this.recall(id, capturedAt)), capturedAt, eye);
+    // รอบที่ส่องข้างเดียวไม่ครอบกลางภาพ บอกไม่ได้ว่าใครไม่อยู่
+    const halfFov = Math.atan(Math.max(0, Math.min(span.centreX - span.left, span.right - span.centreX)) / eye.focalPx);
+    this.views = this.views.filter((v) => at - v.at < CONFIG.recognition.viewSpanMs);
+    this.views.push({ at, halfFov, sees: sightings.filter((s) => s.seen).map(({ trackId, bearing, range }) => ({ trackId, bearing, range })) });
+  }
+
+  /** ดูท่าทางของคนที่หาเจอแล้วเสร็จหนึ่งรอบ */
+  study(tracker: Tracker, studied: readonly Track[], eye: Eye, at: number): void {
+    this.observe(tracker, eye, at, studied);
+  }
+
+  private observe(tracker: Tracker, eye: Eye, at: number, studied: readonly Track[]): Sighting[] {
+    const latest = Math.max(...tracker.tracks.map((t) => t.seenAt));
+    const sightings = tracker.tracks.filter((t) => tracker.live(t) && at - t.seenAt < CONFIG.recognition.staleMs).map((t) => {
+      const looked = studied.includes(t);
+      const seen = t.seenAt === latest;
+      return {
+        trackId: t.id,
+        bearing: tracker.bearingOf(t, at),
+        range: rangeOf(t.look?.torso ?? t.size, eye.focalPx),
+        ...this.posture(t, looked, at),
+        seen,
+        origins: seen && latest === at ? t.origins : undefined,
+      };
+    });
+    if (eye.yaw !== null) this.recognizer.observe(sightings, this.ids.map((id) => this.recall(id, at)), at, eye);
+    return sightings;
+  }
+
+  /** ท่าทางนับเป็นหลักฐานเฉพาะรอบที่เพิ่งดู เพราะต้องเทียบกับเซนเซอร์ตอนเดียวกัน */
+  private posture(t: Track, looked: boolean, at: number): Pick<Sighting, 'facing' | 'hands' | 'walking' | 'lookMs'> {
+    const { look } = t;
+    if (!looked || !look) return { facing: null, hands: null, walking: null, lookMs: 0 };
+    const gait = this.gaits.get(t.id) ?? new GaitMeter();
+    this.gaits.set(t.id, gait);
+    gait.add(look.stride, at);
+    const lookMs = at - (this.lookedAt.get(t.id) ?? at - 100);
+    this.lookedAt.set(t.id, at);
+    return { facing: look.turn === null ? null : look.yaw + Math.PI + look.turn, hands: look.hands, walking: gait.read(at), lookMs };
   }
 
   /** ข้อความเซนเซอร์ของเครื่องเรา ปัดเศษให้สั้น */
@@ -77,7 +105,10 @@ export class Spotter {
       zero: frame.zero,
       walking: walking === null ? null : short(walking),
       halfFov: short(Math.max(0, ...views.map((v) => v.halfFov))),
-      sees: [...sees.values()].slice(-CONFIG.detector.numPoses).map(({ bearing, range }) => ({ bearing: short(bearing), range: short(range) })),
+      sees: [...sees.values()].slice(-CONFIG.recognition.maxSees).map(({ trackId, bearing, range }) => {
+        const { claim } = this.recognizer.verdict(trackId, now);
+        return { bearing: short(bearing), range: short(range), ...(claim !== null && { id: claim }) };
+      }),
     };
   }
 
@@ -109,9 +140,19 @@ export class Spotter {
     return this.recognizer.verdict(trackId, now);
   }
 
+  /** ยังไม่รู้ว่าใคร แต่น่าจะไม่ใช่ผู้เล่น */
+  outsider(trackId: number, now: number): boolean {
+    const { id, odds } = this.recognizer.verdict(trackId, now);
+    const player = odds.reduce((sum, x) => sum + x, 0);
+    return id === null && player > 0 && 1 - player >= CONFIG.recognition.outsider;
+  }
+
   forget(trackIds: readonly number[]): void {
     this.recognizer.forget(trackIds);
-    for (const id of trackIds) this.gaits.delete(id);
+    for (const id of trackIds) {
+      this.gaits.delete(id);
+      this.lookedAt.delete(id);
+    }
   }
 
   /** เซนเซอร์ของเพื่อนตอนเดียวกับที่เราถ่ายภาพ เผื่อเวลาเดินทางของข้อความ */

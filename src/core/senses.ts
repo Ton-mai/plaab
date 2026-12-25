@@ -1,6 +1,5 @@
 import { CONFIG } from '../config';
-import { distance, turnBetween, type Gaze } from './geometry';
-import { LM, type Pose } from './pose';
+import { turnBetween, type Gaze, type Point } from './geometry';
 
 const RAD = Math.PI / 180;
 
@@ -84,10 +83,9 @@ export class GaitMeter {
 
   constructor(private readonly cfg: Pick<typeof CONFIG.recognition, 'stepWindowMs' | 'stepStride'> = CONFIG.recognition) {}
 
-  add(pose: Pose, size: number, at: number): void {
-    const [l, r] = [pose[LM.leftAnkle], pose[LM.rightAnkle]];
-    if (!l || !r || Math.min(l.visibility, r.visibility) < CONFIG.hitbox.minVisibility) return;
-    this.samples.push({ at, x: (l.x - r.x) / size, y: (l.y - r.y) / size });
+  /** @param stride เท้าสองข้างห่างกันเท่าไร null คือไม่เห็นเท้า */
+  add(stride: Point | null, at: number): void {
+    if (stride) this.samples.push({ at, ...stride });
   }
 
   read(now: number): number | null {
@@ -98,12 +96,7 @@ export class GaitMeter {
 }
 
 /** ระยะเป็นเมตรจากความยาวลำตัวในภาพ คนตัวเล็กจะดูไกลกว่าจริง แต่ผิดเท่ากันทุกครั้ง */
-export function rangeOf(pose: Pose, size: number, focalPx: number): number {
-  const [ls, rs, lh, rh] = [pose[LM.leftShoulder], pose[LM.rightShoulder], pose[LM.leftHip], pose[LM.rightHip]];
-  const middle = (a: typeof ls, b: typeof ls) => ({ x: (a!.x + b!.x) / 2, y: (a!.y + b!.y) / 2 });
-  const torso = ls && rs && lh && rh && Math.min(lh.visibility, rh.visibility) > CONFIG.hitbox.minVisibility ? distance(middle(ls, rs), middle(lh, rh)) : size;
-  return (focalPx * CONFIG.recognition.torsoMetres) / Math.max(1, torso);
-}
+export const rangeOf = (torso: number, focalPx: number): number => (focalPx * CONFIG.recognition.torsoMetres) / Math.max(1, torso);
 
 function spread(values: number[]): number {
   const mean = values.reduce((a, b) => a + b, 0) / values.length;

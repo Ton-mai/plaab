@@ -71,13 +71,13 @@ function show(el: HTMLElement): void {
 
 let detectorReady = false;
 
-/** เก็บเกมลงเครื่องราว 25 MB ทำตอนอยู่ในเมนูหรือห้องรอ ระหว่างเล่นจะทำให้กระตุก */
+/** เก็บเกมลงเครื่องราว 31 MB ทำตอนอยู่ในเมนูหรือห้องรอ ระหว่างเล่นจะทำให้กระตุก */
 function keepOffline(): void {
   detectorReady = true;
   if (!document.querySelector('.game')) void startOffline(onSplash);
 }
 
-/** ยังไม่เคยเก็บเกมลงเครื่อง ต้องโหลดตัวตรวจจับราว 20 MB */
+/** ยังไม่เคยเก็บเกมลงเครื่อง ต้องโหลดตัวตรวจจับราว 26 MB */
 const firstVisit = !navigator.serviceWorker?.controller;
 const DETECTOR_NOTE = firstVisit ? 'กำลังเตรียมตัวตรวจจับคน ครั้งแรกโหลดนานหน่อย' : 'กำลังเตรียมตัวตรวจจับคน';
 

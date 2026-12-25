@@ -4,7 +4,7 @@ import type { GunSpec } from './core/guns';
 import { HealthBook } from './core/health';
 import type { ShotResult } from './core/shooting';
 import type { Game } from './game';
-import { describeShot, isMiss, PeopleWatcher, SecondLook } from './people-watcher';
+import { describeShot, isFaint, isMiss, PeopleWatcher, SecondLook } from './people-watcher';
 import type { Overlay } from './ui/overlay';
 import type { BodySense } from './vision/body-sense';
 import type { Detector } from './vision/detector';
@@ -28,6 +28,7 @@ export class PeopleBooth implements Booth {
     body.start();
     this.watcher = new PeopleWatcher(video, view, detector, {
       gun,
+      lookEveryMs: CONFIG.scan.practiceLookMs,
       personOf: ({ id }, now) => {
         const reviveAt = this.reviveAt.get(id);
         return {
@@ -72,7 +73,7 @@ export class PeopleBooth implements Booth {
 
   shoot(now: number): ShotOutcome {
     const result = this.watcher.judge(now);
-    if (!isMiss(result)) return this.settle(result, now);
+    if (!isMiss(result) && !isFaint(result)) return this.settle(result, now);
     this.late.add(now, (later) => this.game?.report(this.settle(later, performance.now())));
     return { text: '', tone: 'plain', log: describeShot(result) };
   }

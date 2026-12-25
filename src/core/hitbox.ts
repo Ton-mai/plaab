@@ -1,59 +1,85 @@
 import { CONFIG } from '../config';
-import { distance, midpoint, type Capsule, type Point, type Rect } from './geometry';
+import { distance, midpoint, type Point, type Rect } from './geometry';
 import { LM, type Pose, type PosePoint } from './pose';
-
-export interface Hitbox {
-  head: Rect | null;
-  body: Rect | null;
-  /** คอ แขน ขา ยิงโดนนับเป็นตัว */
-  limbs: Capsule[];
-  /** จุดกลางลำตัว ใช้จับคู่คนเดิมข้ามเฟรม */
-  center: Point;
-  /** ความยาวลำตัวโดยประมาณ ใช้เทียบใกล้ไกล */
-  size: number;
-}
 
 type HitboxConfig = typeof CONFIG.hitbox;
 
-/** กำหนดความกว้าง: ไม่รวมแขนและเท้า เพราะกางแล้วกรอบจะครอบอากาศข้างตัว */
-const WIDTH_POINTS = [
-  LM.leftShoulder, LM.rightShoulder, LM.leftHip, LM.rightHip, LM.leftKnee, LM.rightKnee,
-];
-/** กำหนดความสูง: ถึงเท้า */
-const HEIGHT_POINTS = [
-  ...WIDTH_POINTS, LM.leftAnkle, LM.rightAnkle,
-  LM.leftHeel, LM.rightHeel, LM.leftToe, LM.rightToe,
-];
+/** สิ่งที่อ่านได้จากโครงร่าง */
+export interface Posture {
+  head: Rect | null;
+  /** จากไหล่ถึงสะโพก null ถ้าไม่เห็นสะโพก */
+  torso: number | null;
+  /** มืออยู่ต่ำกว่าไหล่กี่ช่วงลำตัว 0 คือระดับไหล่ 1 คือห้อยถึงสะโพก null คือไม่เห็นมือ */
+  hands: number | null;
+  /** เท้าซ้ายห่างจากเท้าขวาเท่าไรในภาพ (ช่วงลำตัว) null คือไม่เห็นเท้า */
+  stride: Point | null;
+}
 
-/**
- * สร้างกรอบหัวและลำตัวจากจุดร่างกาย ผลลัพธ์อยู่ในหน่วยเดียวกับจุดที่ส่งมา
- * คืน null ถ้าไม่เห็นไหล่เลย (ข้อมูลไม่พอบอกตำแหน่งตัว)
- */
-export function buildHitbox(pose: Pose, cfg: HitboxConfig = CONFIG.hitbox): Hitbox | null {
+/** null ถ้าไม่เห็นไหล่เลย */
+export function readPosture(pose: Pose, cfg: HitboxConfig = CONFIG.hitbox): Posture | null {
   const seen = (i: number): PosePoint | null => {
     const p = pose[i];
     return p && p.visibility >= cfg.minVisibility ? p : null;
   };
-
-  const ls = seen(LM.leftShoulder);
-  const rs = seen(LM.rightShoulder);
+  const [ls, rs] = [seen(LM.leftShoulder), seen(LM.rightShoulder)];
   const shoulder = pair(ls, rs);
   if (!shoulder) return null;
-
   const hip = pair(seen(LM.leftHip), seen(LM.rightHip));
-  const shoulderWidth = ls && rs ? distance(ls, rs) : 0;
-  const torso = hip ? distance(shoulder, hip) : shoulderWidth * cfg.torsoFromShoulders;
-  const size = Math.max(torso, shoulderWidth);
-  if (size <= 0) return null;
-
-  const head = headRect(pose, seen, shoulderWidth, torso, cfg);
+  const width = ls && rs ? distance(ls, rs) : 0;
+  const torso = hip ? distance(shoulder, hip) : width * cfg.torsoFromShoulders;
+  if (torso <= 0) return null;
+  const [la, ra] = [seen(LM.leftAnkle), seen(LM.rightAnkle)];
+  const wrists = [seen(LM.leftWrist), seen(LM.rightWrist)].filter((p) => p !== null);
   return {
-    head,
-    limbs: limbsOf(seen, head, shoulder, size, cfg),
-    body: bodyRect(seen, shoulder, hip !== null, torso, size, cfg),
-    center: hip ? midpoint(shoulder, hip) : { x: shoulder.x, y: shoulder.y + torso / 2 },
-    size,
+    head: headRect(pose, seen, width, torso, cfg),
+    torso: hip ? torso : null,
+    hands: wrists.length === 0 ? null : wrists.reduce((sum, p) => sum + (p.y - shoulder.y) / torso, 0) / wrists.length,
+    stride: la && ra ? { x: (la.x - ra.x) / torso, y: (la.y - ra.y) / torso } : null,
   };
+}
+
+/** จุดร่างกายที่เห็นอยู่ในกรอบกี่ส่วน โครงที่ล้นออกไปคือโมเดลวาดมั่ว */
+export function fitOf(pose: Pose, box: Rect, cfg: HitboxConfig = CONFIG.hitbox): number {
+  const margin = { x: box.width * cfg.fitMargin, y: box.height * cfg.fitMargin };
+  const seen = FIT_POINTS.map((i) => pose[i]!).filter((p) => p.visibility >= cfg.minVisibility);
+  const inside = seen.filter(
+    (p) => p.x >= box.x - margin.x && p.x <= box.x + box.width + margin.x && p.y >= box.y - margin.y && p.y <= box.y + box.height + margin.y,
+  );
+  return seen.length === 0 ? 0 : inside.length / seen.length;
+}
+
+const FIT_POINTS = [0, LM.leftEar, LM.rightEar, LM.leftShoulder, LM.rightShoulder, LM.leftElbow, LM.rightElbow, LM.leftHip, LM.rightHip];
+
+/** ขอบภาพตัดตัวเขาด้านไหนบ้าง ตัวจริงยังยาวต่อออกไปนอกจอ */
+export interface Cut {
+  left: boolean;
+  right: boolean;
+  top: boolean;
+  bottom: boolean;
+}
+
+/** รูปร่างที่ใช้ตัดสินว่าเป้าทับตัวไหม */
+export interface Shape {
+  head: Rect | null;
+  body: Rect;
+}
+
+/**
+ * กรอบจากตัวหาคนครอบทั้งตัว มุมบนสองข้างของหัวจึงเป็นอากาศ
+ * แยกเป็นหัวกับตัว และยืดด้านที่ขอบภาพตัดไว้ เล็งเลยไปนิดเดียวจะได้ยังโดน
+ * @param head หัวที่อ่านได้จากโครงร่าง null คือประมาณจากกรอบ
+ */
+export function shapeOf(box: Rect, cut: Cut, size: number, head: Rect | null, cfg: HitboxConfig = CONFIG.hitbox): Shape {
+  const middle = box.x + box.width / 2;
+  const skull = { width: size * cfg.headFromTorso * cfg.headAspect, height: size * cfg.headFromTorso };
+  const top = head ?? (cut.top ? null : { x: middle - skull.width / 2, y: box.y, ...skull });
+  const inset = Math.max(0, Math.min(box.width * cfg.bodyInset, (box.width - size * cfg.bodyMinWidth) / 2));
+  const left = cut.left ? box.x - size * cfg.beyondSide : box.x + inset;
+  const right = cut.right ? box.x + box.width + size * cfg.beyondSide : box.x + box.width - inset;
+  // ตัวเริ่มใต้คาง ถ้าหัวอยู่ผิดที่ให้เชื่อกรอบ
+  const chin = top ? Math.min(top.y + top.height * cfg.chin, box.y + box.height * 0.6) : box.y - size * cfg.beyondTop;
+  const bottom = box.y + box.height + (cut.bottom ? size * cfg.beyondBottom : 0);
+  return { head: top, body: { x: left, y: chin, width: right - left, height: Math.max(1, bottom - chin) } };
 }
 
 function pair(a: PosePoint | null, b: PosePoint | null): Point | null {
@@ -61,38 +87,7 @@ function pair(a: PosePoint | null, b: PosePoint | null): Point | null {
   return a ?? b;
 }
 
-function limbsOf(
-  seen: (i: number) => PosePoint | null,
-  head: Rect | null,
-  shoulder: Point,
-  size: number,
-  cfg: HitboxConfig,
-): Capsule[] {
-  const limbs: Capsule[] = [];
-  const add = (from: number, to: number, radius: number) => {
-    const [a, b] = [seen(from), seen(to)];
-    if (a && b) limbs.push({ a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y }, radius: radius * size });
-  };
-  // ไม่มีคอ ช่องระหว่างคางกับไหล่จะยิงไม่โดน ซึ่งเป็นตรงกลางตัวพอดีเวลาเพื่อนนั่งหรืออยู่ใกล้
-  if (head) limbs.push({ a: { x: head.x + head.width / 2, y: head.y + head.height / 2 }, b: shoulder, radius: head.height * cfg.neckRadius });
-  add(LM.leftShoulder, LM.leftElbow, cfg.upperArmRadius);
-  add(LM.rightShoulder, LM.rightElbow, cfg.upperArmRadius);
-  add(LM.leftElbow, LM.leftWrist, cfg.forearmRadius);
-  add(LM.rightElbow, LM.rightWrist, cfg.forearmRadius);
-  add(LM.leftHip, LM.leftKnee, cfg.thighRadius);
-  add(LM.rightHip, LM.rightKnee, cfg.thighRadius);
-  add(LM.leftKnee, LM.leftAnkle, cfg.shinRadius);
-  add(LM.rightKnee, LM.rightAnkle, cfg.shinRadius);
-  return limbs;
-}
-
-function headRect(
-  pose: Pose,
-  seen: (i: number) => PosePoint | null,
-  shoulderWidth: number,
-  torso: number,
-  cfg: HitboxConfig,
-): Rect | null {
+function headRect(pose: Pose, seen: (i: number) => PosePoint | null, shoulderWidth: number, torso: number, cfg: HitboxConfig): Rect | null {
   const le = seen(LM.leftEar);
   const re = seen(LM.rightEar);
   let center = pair(le, re);
@@ -117,29 +112,4 @@ function headRect(
     width,
     height,
   };
-}
-
-function bodyRect(
-  seen: (i: number) => PosePoint | null,
-  shoulder: Point,
-  hasHip: boolean,
-  torso: number,
-  size: number,
-  cfg: HitboxConfig,
-): Rect {
-  const xs = WIDTH_POINTS.map(seen).filter((p) => p !== null).map((p) => p.x);
-  const ys = HEIGHT_POINTS.map(seen).filter((p) => p !== null).map((p) => p.y);
-  let left = Math.min(...xs) - size * cfg.bodyPadX;
-  let right = Math.max(...xs) + size * cfg.bodyPadX;
-  const top = Math.min(...ys) - size * cfg.bodyPadTop;
-  let bottom = Math.max(...ys) + size * cfg.bodyPadBottom;
-
-  if (!hasHip) bottom = Math.max(bottom, shoulder.y + torso);
-  const minWidth = torso * cfg.bodyMinWidth;
-  if (right - left < minWidth) {
-    const mid = (left + right) / 2;
-    left = mid - minWidth / 2;
-    right = mid + minWidth / 2;
-  }
-  return { x: left, y: top, width: right - left, height: bottom - top };
 }

@@ -1,13 +1,12 @@
 import { CONFIG } from './config';
-import { coverTransform, videoCapsuleToView, videoRectToView, videoToView, zoomTransform, type CoverTransform } from './core/geometry';
+import { coverTransform, videoRectToView, videoToView, zoomTransform, type CoverTransform, type Gaze, type Rect } from './core/geometry';
 import { DetectionPacer } from './core/pacer';
-import type { Gaze, Rect } from './core/geometry';
 import { focalLength } from './core/orientation';
 import type { GunSpec } from './core/guns';
 import { decodePoses } from './core/pose';
-import { Scanner } from './core/scanner';
+import { Scanner, type Plan } from './core/scanner';
 import { evaluateShot, type ShotResult, type ShotTarget } from './core/shooting';
-import { carried, Tracker, type Camera, type Track } from './core/tracker';
+import { decodeBoxes, Tracker, type Camera, type Track } from './core/tracker';
 import { quality } from './quality';
 import type { Overlay, OverlayTarget } from './ui/overlay';
 import type { Detector } from './vision/detector';
@@ -24,13 +23,18 @@ export interface Person extends Pick<OverlayTarget, 'hp' | 'reviving' | 'note'> 
   /** ยิงไม่เข้า: ออกแล้ว กันยิงอยู่ หรือทีมเดียวกัน */
   out: boolean;
   unsure?: boolean;
+  outsider?: boolean;
 }
 
 export interface WatcherOptions {
   gun: GunSpec;
   personOf(track: Track, now: number): Person;
-  /** มีผลตรวจจับใหม่ จากภาพส่วน region ที่ถ่ายตอน capturedAt */
-  onDetect?(tracks: readonly Track[], capturedAt: number, region: Rect): void;
+  /** ดูท่าทางคนเดิมซ้ำทุกเท่านี้ */
+  lookEveryMs: number;
+  /** หาคนเสร็จหนึ่งรอบ จากภาพส่วน region ที่ถ่ายตอน capturedAt */
+  onFind?(tracker: Tracker, capturedAt: number, region: Rect): void;
+  /** ดูท่าทางเสร็จหนึ่งรอบ studied คือคนที่อ่านท่าได้ */
+  onStudy?(tracker: Tracker, capturedAt: number, studied: readonly Track[]): void;
   onForget?(trackIds: number[]): void;
   /** กล้องหันไปทางไหน ณ เวลานั้น ใช้เลื่อนกรอบตามตอนหันกล้อง null คือไม่มีเซนเซอร์ */
   gazeAt?(time: number): Gaze | null;
@@ -46,7 +50,7 @@ export class PeopleWatcher {
   private detectionGap = 0;
   private roundTrip = 0;
   private failures = 0;
-  /** เวลาที่ถ่ายภาพของผลล่าสุด */
+  /** เวลาที่ถ่ายภาพของรอบหาคนล่าสุดที่ได้ผลแล้ว */
   private latestAt = -Infinity;
   private lastPeopleAt = 0;
   private zoom = 1;
@@ -83,15 +87,13 @@ export class PeopleWatcher {
     }
     this.lastDetection = now;
     try {
-      const { poses, turns, inferMs, region } = await this.detector.detect(video, this.nextRegion(now, aiming));
+      const result = await this.detector.detect(video, this.plan(now, aiming));
       this.failures = 0;
-      this.latestAt = now;
-      this.pacer.onInference(inferMs);
+      this.pacer.onInference(result.inferMs);
       const total = performance.now() - now;
       this.roundTrip = this.roundTrip ? this.roundTrip * 0.8 + total * 0.2 : total;
-      const forgotten = this.tracker.update(decodePoses(poses, region), now, [...turns], this.camera(now));
-      if (forgotten.length > 0) this.options.onForget?.(forgotten);
-      this.options.onDetect?.(this.tracker.tracks, now, region);
+      if (result.job === 'pose') this.options.onStudy?.(this.tracker, now, this.tracker.study(decodePoses(result.poses, result.region), [...result.turns], now, this.camera(now)));
+      else this.found(decodeBoxes(result.boxes, result.region), result.region, now);
     } catch (error) {
       this.failures += 1;
       if (this.failures <= FAILURES_BEFORE_NOTICE) console.error('ตรวจจับไม่สำเร็จ', error);
@@ -100,17 +102,36 @@ export class PeopleWatcher {
     }
   }
 
-  /** ส่วนของภาพที่จะตรวจรอบนี้ */
-  private nextRegion(now: number, aiming: boolean): Rect {
+  private found(found: ReturnType<typeof decodeBoxes>, region: Rect, at: number): void {
+    const { videoWidth: width, videoHeight: height } = this.video;
+    this.latestAt = at;
+    const forgotten = this.tracker.find(found, region, { x: 0, y: 0, width, height }, at, this.camera(at));
+    if (forgotten.length > 0) this.options.onForget?.(forgotten);
+    this.options.onFind?.(this.tracker, at, region);
+  }
+
+  /** รอบนี้จะหาคนหรือดูท่าทาง และดูส่วนไหนของภาพ */
+  private plan(now: number, aiming: boolean): Plan {
     const camera = this.camera(now);
     const shot = this.judge(now);
     return this.scanner.next({
       frame: { width: this.video.videoWidth, height: this.video.videoHeight },
       zoom: aiming ? this.options.gun.zoom : 1,
-      people: this.tracker.tracks.map((track) => ({ box: carried(track, camera).box, ageMs: now - track.seenAt })),
+      people: this.live(now).map((track) => ({ box: this.tracker.place(track, now, camera).box, lookAgeMs: now - (track.look?.at ?? -Infinity) })),
       onTarget: shot.hit || shot.zone !== undefined || shot.reason === 'already-out',
       slow: this.detectionGap > CONFIG.scan.slowGapMs,
+      lookEveryMs: this.options.lookEveryMs,
     });
+  }
+
+  /** คนที่ยังเอามาเป็นเป้าได้ */
+  private live(now: number): Track[] {
+    return this.tracker.tracks.filter((t) => this.tracker.live(t) && now - t.seenAt <= this.maxAge(now));
+  }
+
+  /** ตรวจภาพที่ถ่ายตั้งแต่ตอนนั้นเสร็จแล้วหรือยัง */
+  checked(at: number): boolean {
+    return this.latestAt >= at;
   }
 
   // ---- ยิง ----
@@ -122,16 +143,18 @@ export class PeopleWatcher {
 
   /** คนที่เห็นอยู่ตอนนี้ */
   seen(now: number): { trackId: number }[] {
-    return this.tracker.tracks.filter((t) => now - t.seenAt <= this.maxAge(now)).map((t) => ({ trackId: t.id }));
+    return this.live(now).map((t) => ({ trackId: t.id }));
   }
 
-  /** ใส่เวลาย้อนหลังได้ จะเลื่อนคนที่เห็นไปอยู่ตรงที่เคยอยู่ในภาพตอนนั้น */
+  /** ใส่เวลาย้อนหลังได้ จะดูว่าตอนนั้นทุกคนอยู่ตรงไหนของภาพ */
   judge(now: number): ShotResult {
+    const [least, most] = CONFIG.hit.assistDegrees;
+    const spread = (degrees: number) => this.focalPx * Math.tan((degrees * Math.PI) / 180);
     return evaluateShot({
       aim: this.view.centre,
       gun: this.options.gun,
       targets: this.targets(now),
-      minReach: this.view.height * CONFIG.hit.assistMin,
+      reach: [spread(least), spread(most)],
       detectorReady: this.failures < FAILURES_BEFORE_NOTICE,
       maxAgeMs: this.maxAge(now),
     });
@@ -169,17 +192,21 @@ export class PeopleWatcher {
     const t = this.transform();
     if (!t) return [];
     const camera = this.camera(now);
-    return this.tracker.tracks.map((track) => ({ box: carried(track, camera).box, seenAt: track.seenAt, person: this.options.personOf(track, now) })).map(({ box, seenAt, person }) => ({
-      person,
-      id: person.id,
-      unsure: person.unsure ?? false,
-      head: box.head && videoRectToView(box.head, t),
-      body: box.body && videoRectToView(box.body, t),
-      limbs: box.limbs.map((limb) => videoCapsuleToView(limb, t)),
-      size: box.size * t.scale,
-      ageMs: now - seenAt,
-      out: person.out,
-    }));
+    return this.tracker.tracks.filter((track) => this.tracker.live(track)).map((track) => {
+      const { shape, size } = this.tracker.place(track, now, camera);
+      const person = this.options.personOf(track, now);
+      return {
+        person,
+        id: person.id,
+        unsure: person.unsure ?? false,
+        outsider: person.outsider ?? false,
+        head: shape.head && videoRectToView(shape.head, t),
+        body: videoRectToView(shape.body, t),
+        size: size * t.scale,
+        ageMs: now - track.seenAt,
+        out: person.out,
+      };
+    });
   }
 
   // ---- วาด ----
@@ -211,9 +238,9 @@ export class PeopleWatcher {
     const t = this.transform();
     if (!t) return;
     const camera = this.camera(now);
-    for (const track of this.tracker.tracks) {
-      if (now - track.seenAt > this.maxAge(now)) continue;
-      overlay.skeleton(carried(track, camera).pose.map((p) => ({ ...videoToView(p, t), visibility: p.visibility })));
+    for (const track of this.live(now)) {
+      const pose = this.tracker.poseOf(track, now, camera);
+      if (pose) overlay.skeleton(pose.map((p) => ({ ...videoToView(p, t), visibility: p.visibility })));
     }
   }
 
@@ -221,7 +248,7 @@ export class PeopleWatcher {
     if (this.failures >= FAILURES_BEFORE_NOTICE) return 'ตรวจจับคนไม่ได้ ออกแล้วเริ่มใหม่';
     if (now - this.lastPeopleAt <= LONELY_MS) return '';
     // ยังไม่ได้คำตอบเลย ไม่ใช่ไม่มีคน
-    return this.detecting && now - this.lastDetection > LONELY_MS ? 'กำลังเตรียมตัวตรวจจับ รอสักครู่' : 'ยังไม่เห็นคน ให้เห็นหัวและไหล่';
+    return this.detecting && now - this.lastDetection > LONELY_MS ? 'กำลังเตรียมตัวตรวจจับ รอสักครู่' : 'ยังไม่เห็นใคร หันกล้องหาเพื่อน';
   }
 
   /** สรุปสั้น ๆ ในหน้าพัก ผู้เล่นแคปจอมาถามได้ */
@@ -233,7 +260,7 @@ export class PeopleWatcher {
 
   debugLines(now: number): string[] {
     const { info } = this.detector;
-    const seen = this.tracker.tracks.filter((t) => now - t.seenAt <= this.maxAge(now));
+    const seen = this.live(now);
     const newest = Math.max(...seen.map((t) => t.seenAt));
     return [
       `ตรวจจับ ${this.detectionGap ? (1000 / this.detectionGap).toFixed(1) : '-'} ครั้ง/วิ เว้น ${this.pacer.intervalMs.toFixed(0)} ms`,
@@ -245,8 +272,8 @@ export class PeopleWatcher {
 }
 
 /**
- * นัดที่ตอนเหนี่ยวไกยังไม่เห็นใครตรงเป้า ภาพที่ถ่ายตอนนั้นอาจยังตรวจไม่เสร็จ
- * ดูผลที่ตามมาอีกครู่เดียว แล้วเทียบกับทิศที่เล็งตอนยิง
+ * นัดที่ตอนเหนี่ยวไกยังตัดสินไม่ได้ชัด ภาพที่ถ่ายตอนนั้นอาจยังตรวจไม่เสร็จ
+ * ดูผลที่ตามมาอีกครู่เดียว แล้วเทียบว่าตอนยิงใครอยู่ตรงเป้า
  */
 export class SecondLook {
   private shots: { at: number; settle: (result: ShotResult) => void }[] = [];
@@ -260,12 +287,17 @@ export class SecondLook {
   update(now: number): void {
     this.shots = this.shots.filter(({ at, settle }) => {
       const result = this.watcher.judge(at);
-      if (isMiss(result) && now - at < CONFIG.hit.secondLookMs) return true;
+      const { secondLookMs, confirmMs } = CONFIG.hit;
+      if (isMiss(result) && now - at < secondLookMs) return true;
+      if (isFaint(result) && now - at < confirmMs && !this.watcher.checked(at)) return true;
       settle(result);
       return false;
     });
   }
 }
+
+/** ทับแค่ขอบตัวหรือเฉียด คนข้าง ๆ อาจเป็นคนที่โดนจริง */
+export const isFaint = (r: ShotResult) => r.hit && !r.clear;
 
 /** ไม่มีใครอยู่ตรงเป้าเลย ต่างจากเห็นคนแต่นับไม่ได้ */
 export const isMiss = (r: ShotResult) => !r.hit && r.reason !== 'unsure' && r.reason !== 'already-out';

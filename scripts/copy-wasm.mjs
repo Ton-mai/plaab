@@ -25,7 +25,8 @@ for (const file of files) {
   if (!fresh) copyFileSync(src, dst);
 }
 
-if (!existsSync(join(root, 'public/models/pose_landmarker_lite.task'))) {
-  console.error('ไม่พบ public/models/pose_landmarker_lite.task ดูวิธีโหลดใน README');
+for (const model of ['ssd_mobilenet_v2.tflite', 'pose_landmarker_lite.task']) {
+  if (existsSync(join(root, 'public/models', model))) continue;
+  console.error(`ไม่พบ public/models/${model} ดูวิธีโหลดใน README`);
   process.exit(1);
 }

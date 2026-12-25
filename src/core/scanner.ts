@@ -1,14 +1,16 @@
 import { CONFIG } from '../config';
-import { centerCrop, contains, union, type Rect, type Size } from './geometry';
-import type { Hitbox } from './hitbox';
+import { centerCrop, contains, overlap, type Rect, type Size } from './geometry';
+
+/** find: หาว่าคนอยู่ตรงไหน เร็วและเห็นแม้โผล่มาแค่บางส่วน pose: ดูท่าทางของคนที่หาเจอแล้ว */
+export type Job = 'find' | 'pose';
 
 export interface Known {
-  box: Hitbox;
-  /** ไม่เห็นมานานเท่านี้ */
-  ageMs: number;
+  box: Rect;
+  /** ดูท่าทางครั้งล่าสุดผ่านมานานเท่านี้ */
+  lookAgeMs: number;
 }
 
-export interface Look {
+export interface Scene {
   frame: Size;
   /** 1 คือไม่ได้กดเล็ง */
   zoom: number;
@@ -17,56 +19,60 @@ export interface Look {
   onTarget: boolean;
   /** ตรวจจับห่างกันเกินกว่าจะแบ่งรอบไปหาคนใหม่ */
   slow: boolean;
+  /** ดูท่าทางคนเดิมซ้ำทุกเท่านี้ */
+  lookEveryMs: number;
+}
+
+export interface Plan {
+  job: Job;
+  region: Rect;
 }
 
 /**
- * เลือกว่าจะตรวจส่วนไหนของภาพ
- * โมเดลย่อทุกภาพเหลือ 224 พิกเซล คนไกลในภาพเต็มจึงเล็กจนมองไม่เห็น
- * สลับดูทั้งภาพ กับส่องเฉพาะคนที่รู้จักแล้ว หรือกลางจอถ้ายังไม่มีใครตรงเป้า
+ * เลือกว่ารอบนี้จะใช้โมเดลไหน กับส่วนไหนของภาพ
+ * ส่วนใหญ่หาคน สลับกับดูท่าทางทีละคน ภาพที่ตัดมาพอดีตัวอ่านท่าได้แม่นกว่าทั้งภาพมาก
  */
 export class Scanner {
-  private pass = 0;
-  private scans = 0;
+  private finds = 0;
+  private sinceLook = 0;
 
   constructor(private readonly cfg: typeof CONFIG.scan = CONFIG.scan) {}
 
-  next({ frame, zoom, people, onTarget, slow }: Look): Rect {
-    const view = centerCrop(frame, zoom);
-    const turn = this.pass++ % 3;
-    if (turn === 0) return view;
-    const focus = this.focus(people, view);
-    if (focus && (turn === 1 || onTarget || slow)) return focus;
-    // คนเต็มห้องจนส่องรวมไม่ได้ ยังต้องส่องกลางจอ คนที่เล็งอยู่อาจตัวเล็กอยู่ข้างหลัง
-    return slow || (onTarget && people.length < 2) ? view : this.centre(view);
-  }
-
-  /** กรอบที่ครอบทุกคนที่รู้จัก null ถ้ากว้างจนดูทั้งภาพดีกว่า */
-  private focus(people: readonly Known[], view: Rect): Rect | null {
-    let all: Rect | null = null;
-    for (const { box, ageMs } of people) {
-      if (!contains(view, box.center)) continue;
-      const pad = box.size * this.cfg.padBody + view.width * (this.cfg.pad + (this.cfg.padPerSecond * ageMs) / 1000);
-      const whole = box.head && box.body ? union(box.head, box.body) : (box.body ?? box.head);
-      if (!whole) continue;
-      const roomy = { x: whole.x - pad, y: whole.y - pad, width: whole.width + pad * 2, height: whole.height + pad * 2 };
-      all = all ? union(all, roomy) : roomy;
+  next(scene: Scene): Plan {
+    const view = centerCrop(scene.frame, scene.zoom);
+    const subject = this.subject(scene, view);
+    if (subject && this.sinceLook >= (scene.slow ? this.cfg.findsPerLookSlow : 1)) {
+      this.sinceLook = 0;
+      return { job: 'pose', region: subject };
     }
-    if (!all) return null;
-    const x = Math.max(view.x, all.x);
-    const y = Math.max(view.y, all.y);
-    const rect = {
-      x,
-      y,
-      width: Math.min(view.x + view.width, all.x + all.width) - x,
-      height: Math.min(view.y + view.height, all.y + all.height) - y,
-    };
-    return Math.max(rect.width, rect.height) < view.width * this.cfg.focusBelow ? rect : null;
+    this.sinceLook += 1;
+    return { job: 'find', region: this.where(scene, view) };
   }
 
-  /** สี่เหลี่ยมจัตุรัสกลางจอ สลับกว้างกับแคบ */
-  private centre(view: Rect): Rect {
-    const { squares } = this.cfg;
-    const side = view.height * squares[this.scans++ % squares.length]!;
+  /** ใครควรถูกดูท่าทาง: คนที่ไม่ได้ดูนานสุด โดยคนที่อยู่กลางจอสำคัญกว่า */
+  private subject({ people, lookEveryMs }: Scene, view: Rect): Rect | null {
+    const centre = { x: view.x + view.width / 2, y: view.y + view.height / 2 };
+    let best: { box: Rect; worth: number } | null = null;
+    for (const { box, lookAgeMs } of people) {
+      if (lookAgeMs < lookEveryMs || !contains(view, { x: box.x + box.width / 2, y: box.y + Math.min(box.height, view.height) / 2 })) continue;
+      const aside = Math.abs(box.x + box.width / 2 - centre.x) / view.width;
+      const worth = Math.min(lookAgeMs, this.cfg.oldLookMs) * (1 - aside);
+      if (!best || worth > best.worth) best = { box, worth };
+    }
+    if (!best) return null;
+    const pad = Math.max(best.box.width, best.box.height) * this.cfg.lookPad;
+    const { x, y, width, height } = best.box;
+    return overlap({ x: x - pad, y: y - pad, width: width + pad * 2, height: height + pad * 2 }, view);
+  }
+
+  /** ทั้งภาพสลับกับกลางจอ คนไกลในภาพเต็มเล็กจนโมเดลมองไม่เห็น */
+  private where({ onTarget, people, slow }: Scene, view: Rect): Rect {
+    const { squares, bigTarget } = this.cfg;
+    const turn = this.finds++;
+    // คนที่เล็งอยู่ตัวใหญ่พอแล้ว ดูทั้งภาพจะได้เห็นคนข้าง ๆ ด้วย
+    const big = onTarget && people.some((p) => p.box.height > view.height * bigTarget);
+    if (turn % 2 === 0 || slow || big) return view;
+    const side = view.height * squares[((turn - 1) / 2) % squares.length]!;
     return { x: view.x + (view.width - side) / 2, y: view.y + (view.height - side) / 2, width: side, height: side };
   }
 }

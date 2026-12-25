@@ -3,14 +3,15 @@ import { CONFIG } from '../src/config';
 import type { ShotResult } from '../src/core/shooting';
 import { SecondLook, type PeopleWatcher } from '../src/people-watcher';
 
-const { secondLookMs } = CONFIG.hit;
-const hit: ShotResult = { hit: true, targetId: 2, zone: 'body', damage: 19 };
+const { secondLookMs, confirmMs } = CONFIG.hit;
+const hit: ShotResult = { hit: true, targetId: 2, zone: 'body', damage: 19, clear: true };
+const faint: ShotResult = { ...hit, targetId: 3, clear: false };
 const miss: ShotResult = { hit: false, reason: 'no-people' };
 
 /** ตัวตรวจจับที่ผลออกช้า ตอบตามเวลาที่เหนี่ยวไก */
-function late(answer: (firedAt: number, now: number) => ShotResult) {
+function late(answer: (firedAt: number, now: number) => ShotResult, checked: (firedAt: number, now: number) => boolean = () => false) {
   let now = 0;
-  const look = new SecondLook({ judge: (at: number) => answer(at, now) } as unknown as PeopleWatcher);
+  const look = new SecondLook({ judge: (at: number) => answer(at, now), checked: (at: number) => checked(at, now) } as unknown as PeopleWatcher);
   const settled: { firedAt: number; result: ShotResult; at: number }[] = [];
   return {
     settled,
@@ -44,5 +45,23 @@ describe('SecondLook', () => {
     fire(100);
     run(1000);
     expect(settled.map((s) => [s.firedAt, s.result.hit])).toEqual([[100, true], [0, false]]);
+  });
+
+  it('เฉียดคนหนึ่ง: รอภาพที่ถ่ายตอนยิง ถ้าที่จริงทับอีกคนตรง ๆ ลงคนนั้น', () => {
+    const { fire, run, settled } = late((_, now) => (now >= 100 ? hit : faint), (_, now) => now >= 100);
+    fire(0);
+    run(1000);
+    expect(settled).toEqual([{ firedAt: 0, result: hit, at: 100 }]);
+  });
+
+  it('เฉียดจริง ๆ ก็นับ ไม่รอนาน แม้ภาพตอนยิงยังไม่มา', () => {
+    const seen = late(() => faint, (_, now) => now >= 50);
+    seen.fire(0);
+    seen.run(1000);
+    expect(seen.settled).toEqual([{ firedAt: 0, result: faint, at: 50 }]);
+    const never = late(() => faint);
+    never.fire(0);
+    never.run(1000);
+    expect(never.settled[0]!.at).toBeLessThan(confirmMs + 50);
   });
 });

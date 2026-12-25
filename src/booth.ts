@@ -6,6 +6,8 @@ export interface ShotOutcome {
   /** ว่างคือยังไม่รู้ผล จะส่งมาทาง Game.report ทีหลัง */
   text: string;
   tone: 'plain' | 'good';
+  /** เห็นชัดว่าโดน แต่ยังรอเจ้าของห้องยืนยัน ให้รู้สึกว่าโดนทันที ตัวเลขดาเมจตามมาทีหลัง */
+  felt?: 'head' | 'body';
   /** ตัวเลขดาเมจ มีเฉพาะตอนโดน */
   damage?: { amount: number; zone: 'head' | 'body' };
   sound?: 'bodyHit' | 'headHit' | 'knockOut' | 'droneDown';

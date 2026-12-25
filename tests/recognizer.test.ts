@@ -9,7 +9,7 @@ import { parseToHost } from '../src/core/messages';
 import { Spotter } from '../src/core/spotter';
 import { Tracker } from '../src/core/tracker';
 import { playMany } from './arena';
-import { standingPose } from './helpers';
+import { find, LENS, looking, personBox, standingPose } from './helpers';
 
 const RAD = Math.PI / 180;
 const { maxTilt, headingStaleMs, compassWarmMs } = CONFIG.recognition;
@@ -45,34 +45,49 @@ describe('ทิศของเครื่อง', () => {
 
 describe('อ่านคนจากภาพ', () => {
   /** ไหล่สามมิติของคนที่หันไปทางขวาของภาพ turn องศา 0 คือหันหากล้อง */
-  const chest = (turn: number) => {
-    const world = Array.from({ length: POSE_POINTS }, () => ({ x: 0, z: 0 }));
-    world[LM.leftShoulder] = { x: 0.2 * Math.cos(turn * RAD), z: 0.2 * Math.sin(turn * RAD) };
-    world[LM.rightShoulder] = { x: -0.2 * Math.cos(turn * RAD), z: -0.2 * Math.sin(turn * RAD) };
+  /** จุดสามมิติของโมเดล y บวกคือลง */
+  const trunk = (chest: number, hips = chest, hipY = 0) => {
+    const world = Array.from({ length: POSE_POINTS }, () => ({ x: 0, y: 0, z: 0 }));
+    const put = (left: number, right: number, turn: number, half: number, y: number) => {
+      const [x, z] = [half * Math.cos(turn * RAD), half * Math.sin(turn * RAD)];
+      world[left] = { x, y, z };
+      world[right] = { x: -x, y, z: -z };
+    };
+    put(LM.leftShoulder, LM.rightShoulder, chest, 0.2, -0.5);
+    put(LM.leftHip, LM.rightHip, hips, 0.12, hipY);
     return world;
   };
+  const inView = Array.from({ length: POSE_POINTS }, () => ({ x: 0.5, y: 0.5 }));
 
   it('ทิศอก: หันหากล้อง หันขวา หันซ้าย หันหลัง', () => {
-    for (const turn of [0, 90, -90, 35]) expect(chestTurn(chest(turn)) / RAD).toBeCloseTo(turn);
-    expect(Math.abs(chestTurn(chest(180)) / RAD)).toBeCloseTo(180);
-    expect(chestTurn(undefined)).toBeNaN();
+    for (const turn of [0, 90, -90, 35]) expect(chestTurn(trunk(turn), inView) / RAD).toBeCloseTo(turn);
+    expect(Math.abs(chestTurn(trunk(180), inView) / RAD)).toBeCloseTo(180);
+    expect(chestTurn(undefined, undefined)).toBeNaN();
+  });
+  it('ทิศอก: ไม่เชื่อเมื่อไหล่หลุดภาพ สะโพกอยู่เหนือไหล่ หรือตัวบิดเกินจริง', () => {
+    const cut = inView.map((p, i) => (i === LM.leftShoulder ? { x: 1.1, y: 0.5 } : p));
+    expect(chestTurn(trunk(20), cut)).toBeNaN();
+    expect(chestTurn(trunk(20, 20, -0.9), inView)).toBeNaN();
+    expect(chestTurn(trunk(20, 20 + CONFIG.hitbox.maxTwist + 5), inView)).toBeNaN();
+    expect(chestTurn(trunk(20, 20 + CONFIG.hitbox.maxTwist - 5), inView)).toBeCloseTo(20 * RAD);
   });
   it('ระยะแปรผกผันกับความยาวลำตัวในภาพ', () => {
-    expect(rangeOf(standingPose(500, 300, 1), 100, 1000)).toBeCloseTo(CONFIG.recognition.torsoMetres * 10);
-    expect(rangeOf(standingPose(500, 300, 0.5), 50, 1000)).toBeCloseTo(CONFIG.recognition.torsoMetres * 20);
+    expect(rangeOf(100, 1000)).toBeCloseTo(CONFIG.recognition.torsoMetres * 10);
+    expect(rangeOf(50, 1000)).toBeCloseTo(CONFIG.recognition.torsoMetres * 20);
   });
   it('แยกคนยืนกับคนเดินได้ ทั้งจากขาในภาพและแรงสั่นของเครื่อง', () => {
     const gait = (swing: number) => {
       const meter = new GaitMeter();
       for (let t = 0; t <= 800; t += 100) {
-        const pose = standingPose();
-        pose[LM.leftAnkle] = { ...pose[LM.leftAnkle]!, y: pose[LM.leftAnkle]!.y + swing * Math.sin(t / 90) };
-        meter.add(pose, 100, t);
+        meter.add({ x: 0.5, y: swing * Math.sin(t / 90) }, t);
       }
       return meter.read(800);
     };
     expect(gait(0)).toBe(0);
-    expect(gait(40)).toBeGreaterThan(0.9);
+    expect(gait(0.4)).toBeGreaterThan(0.9);
+    const hidden = new GaitMeter();
+    for (let t = 0; t <= 800; t += 100) hidden.add(null, t);
+    expect(hidden.read(800)).toBeNull();
     const steps = (force: number) => {
       const meter = new StepMeter();
       for (let t = 0; t <= 800; t += 50) meter.add(force, t);
@@ -174,6 +189,41 @@ describe('ระบุคนจากเซนเซอร์', () => {
     })();
     expect(odds[1]).toBeGreaterThan(odds[0]! * 5);
   });
+  it('คนห้อยมือไม่ใช่คนที่ยกเครื่องเล็งอยู่', () => {
+    const chanceOf = (hands: number) => {
+      const r = oriented([A]);
+      watch(r, [sight(1, 0, { hands })], [sense(90, { halfFov: 0 })], 2000);
+      return r.verdict(1, 2000).odds[0]!;
+    };
+    expect(chanceOf(0.1)).toBeGreaterThan(0.85);
+    expect(chanceOf(1)).toBeLessThan(0.2);
+  });
+  it('เพื่อนคนที่สองเห็นทั้งเราและเขา บอกได้ว่าใครอยู่ตรงไหน แม้เราเห็นแค่แผ่นหลัง', () => {
+    const me = 1;
+    // A อยู่ห่างไปข้างหน้า 4 ม. หันกลับมา เห็นเราทาง 180 องศา และเห็น B อยู่ข้างซ้ายของเรา 2 ม.
+    const told = sense(180, { sees: [{ bearing: 180 * RAD, range: 4, id: me }, { bearing: (180 - Math.atan2(2, 2) / RAD) * RAD, range: Math.hypot(2, 2), id: B }] });
+    const guess = (senses: Sense[]) => {
+      const belief = oriented([A, B]);
+      const shifts: Shifts = new Map([A, B].map((id) => [id, { zeros: '0 1', belief: (belief as unknown as { shifts: Shifts }).shifts.get(id)!.belief }]));
+      const r = new Recognizer([A, B], CONFIG.recognition, shifts, me);
+      watch(r, [sight(1, 45, { range: Math.hypot(2, 2) })], senses, 1500);
+      return r.verdict(1, 1500);
+    };
+    const blindB = sense(null);
+    const { odds, claim } = guess([told, blindB]);
+    expect(odds[1]).toBeGreaterThan(0.9);
+    // รู้จากคนอื่นล้วน ๆ จึงไม่บอกต่อว่าเราเห็นเอง ไม่อย่างนั้นข่าวผิดจะวนกลับมายืนยันตัวเอง
+    expect(claim).toBeNull();
+    expect(guess([{ ...told, sees: [] }, blindB]).odds[1]).toBeLessThan(0.8);
+  });
+  it('ยืนชิดกันแล้วกล้องเพื่อนหาเราไม่เจอ ไม่ได้แปลว่าไม่ใช่เขา แต่ยืนห่างแล้วไม่เห็นคือไม่น่าใช่', () => {
+    const chanceAt = (range: number) => {
+      const r = oriented([A]);
+      watch(r, [sight(1, 0, { range })], [sense(180)], 600);
+      return r.verdict(1, 600).odds[0]!;
+    };
+    expect(chanceAt(0.4)).toBeGreaterThan(chanceAt(3) * 3);
+  });
   it('คนเดินบังกันแล้วอาจสลับตัว: ไม่เชื่อชื่อเดิมจนกว่าจะพิสูจน์ใหม่', () => {
     const r = oriented([A, B]);
     const facts: [Sighting[], Sense[]] = [[sight(1, 10, { facing: 180 * RAD }), sight(2, -10, { facing: 60 * RAD })], [sense(180, { halfFov: 0 }), sense(60)]];
@@ -236,14 +286,16 @@ describe('จากภาพถึงชื่อคน', () => {
   it('คนทางขวาของภาพที่หันหาเรา ตรงกับเพื่อนที่เครื่องหันมาทางเรา', () => {
     const spotter = new Spotter([7, 8]);
     const tracker = new Tracker();
-    const eye = { yaw: 20 * RAD, north: 0, zero: 1, focalPx: 985, centreX: 640, left: 0, right: 1280 };
+    const eye = { yaw: 20 * RAD, north: 0, zero: 1, focalPx: LENS.focalPx };
+    const span = { centreX: 640, left: 0, right: 1280 };
     // 7 หันมาหาเราและเห็นเรา 8 หันไปทางเดียวกับเรา
-    const range = rangeOf(standingPose(985), 100, eye.focalPx);
+    const range = rangeOf(100, eye.focalPx);
     for (let t = 0; t <= 1500; t += 100) {
       spotter.hear(7, sense(180, { sees: [{ bearing: 180.7 * RAD, range }] }), t);
       spotter.hear(8, sense(0), t);
-      tracker.update([standingPose(985)], t, [0]);
-      spotter.see(tracker.tracks, eye, t);
+      find(tracker, [personBox(985)], t, looking(20));
+      spotter.see(tracker, eye, span, t);
+      spotter.study(tracker, tracker.study([standingPose(985)], [0], t + 50, looking(20)), eye, t + 50);
     }
     const id = tracker.tracks[0]!.id;
     expect(spotter.verdict(id, 1500).id).toBe(7);
@@ -266,8 +318,10 @@ describe('จากภาพถึงชื่อคน', () => {
     const tracker = new Tracker();
     for (let t = 0; t <= 1500; t += 100) {
       spotter.hear(7, sense(180), t);
-      tracker.update([standingPose()], t, [0]);
-      spotter.see(tracker.tracks, { yaw: null, north: 0, zero: 1, focalPx: 985, centreX: 640, left: 0, right: 1280 }, t);
+      find(tracker, [personBox()], t);
+      const eye = { yaw: null, north: 0, zero: 1, focalPx: LENS.focalPx };
+      spotter.see(tracker, eye, { centreX: 640, left: 0, right: 1280 }, t);
+      spotter.study(tracker, tracker.study([standingPose()], [0], t, looking(null)), eye, t);
     }
     expect(spotter.verdict(tracker.tracks[0]!.id, 1500).id).toBeNull();
     expect(spotter.report(null, { zero: 1, north: 0 }, null, 1500).sees).toEqual([]);
@@ -276,30 +330,30 @@ describe('จากภาพถึงชื่อคน', () => {
 
 // จำลองหลายเกมต่อข้อ เครื่องช้าใช้เวลาเกินห้าวินาที
 describe('ความแม่นในสนามจำลอง', { timeout: 60_000 }, () => {
-  // ยิงง่ายแลกกับการที่คนนอกถูกนับเป็นคู่แข่งบ้าง ถ้ายืนอยู่ทางเดียวกัน
+  // เล่นสองคนไม่มีทางลดเลือดผิดคน จึงเชื่อง่ายกว่า แลกกับการที่คนนอกถูกนับเป็นคู่แข่งบ้าง ถ้ายืนอยู่ทางเดียวกัน
   it('สองคน: รู้ว่าเป็นคู่แข่งเกือบทุกนัด และเล็งคนเดินผ่านส่วนใหญ่ไม่นับ', () => {
     expect(playMany({ players: 2 }, 10).right).toBeGreaterThan(0.95);
-    const r = playMany({ players: 2, strangers: 1 }, 10);
-    expect(r.right).toBeGreaterThan(0.9);
-    expect(r.strangerHit).toBeLessThan(0.4);
+    const r = playMany({ players: 2, strangers: 1 }, 25);
+    expect(r.right).toBeGreaterThan(0.93);
+    expect(r.strangerHit).toBeLessThan(0.45);
   });
   it('สามคน: ส่วนใหญ่รู้ตัว และแทบไม่ผิดคน', () => {
     const r = playMany({}, 10);
     expect(r.shots).toBeGreaterThan(300);
-    expect(r.right).toBeGreaterThan(0.85);
+    expect(r.right).toBeGreaterThan(0.9);
     expect(r.wrong).toBeLessThan(0.02);
     expect(playMany({ strangers: 1 }, 10).strangerHit).toBeLessThan(0.25);
   });
   it('สี่คน: ผิดคนยังน้อย', () => {
     const r = playMany({ players: 4 }, 10);
-    expect(r.right).toBeGreaterThan(0.68);
+    expect(r.right).toBeGreaterThan(0.85);
     expect(r.wrong).toBeLessThan(0.03);
   });
   it('กล้องส่องทีละส่วนของภาพ: ไม่ทำให้ชี้ผิดคนมากขึ้น', () => {
     expect(playMany({ players: 2, scan: true }, 6).wrong).toBe(0);
     const r = playMany({ scan: true }, 10);
-    expect(r.right).toBeGreaterThan(0.75);
-    expect(r.wrong).toBeLessThan(0.015);
+    expect(r.right).toBeGreaterThan(0.9);
+    expect(r.wrong).toBeLessThan(0.02);
   });
   it('เซนเซอร์แย่: ยอมบอกว่าไม่ชัด มากกว่าชี้ผิด', () => {
     const r = playMany({ compassError: null, poseError: 40, poseFlip: 0.15, detect: 0.7 }, 10);

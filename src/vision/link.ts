@@ -1,5 +1,6 @@
 import { CONFIG } from '../config';
-import type { Delegate, EngineOptions, EngineResult } from './pose-engine';
+import type { Job } from '../core/scanner';
+import type { Delegate, EngineOptions, EngineResult } from './engine';
 import type { FromWorker, ToWorker } from './protocol';
 
 /** worker หนึ่งตัวที่พร้อมตรวจ ส่งได้ทีละเฟรม */
@@ -20,7 +21,7 @@ export class Link {
     worker.onerror = (event) => this.fail(event.message);
   }
 
-  run(bitmap: ImageBitmap): Promise<EngineResult> {
+  run(job: Job, bitmap: ImageBitmap): Promise<EngineResult> {
     const { timeoutMs, gpuTimeoutMs } = CONFIG.detector;
     return new Promise<EngineResult>((resolve, reject) => {
       const stop = countdown(this.answered && this.delegate === 'GPU' ? gpuTimeoutMs : timeoutMs, () => this.fail('ตัวตรวจจับไม่ตอบ'));
@@ -39,7 +40,7 @@ export class Link {
           reject(error);
         },
       };
-      this.worker.postMessage({ type: 'frame', bitmap } satisfies ToWorker, [bitmap]);
+      this.worker.postMessage({ type: 'frame', job, bitmap } satisfies ToWorker, [bitmap]);
     });
   }
 
@@ -57,7 +58,7 @@ export class Link {
 /** เปิด worker และรอจนพร้อม ถ้า GPU เตรียมตัวนานผิดปกติจะเปิด CPU มาแข่ง ใครพร้อมก่อนใช้ตัวนั้น */
 export function openLink(options: EngineOptions): Promise<Link> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./pose-worker.ts', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
     let stop = () => {};
     let done = false;
     let running = 1;
