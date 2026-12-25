@@ -63,6 +63,8 @@ export const ICONS = {
   person: icon('<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><circle cx="12" cy="9" r="2.3"/><path d="M7.8 17q0-4 4.2-4t4.2 4"/>'),
   gear: icon('<path d="M4 7h7M17 7h3M4 17h3M13 17h7"/><circle cx="14" cy="7" r="2.6"/><circle cx="10" cy="17" r="2.6"/>'),
   pause: icon('<path d="M8.5 5.500v13M15.5 5.500v13"/>'),
+  record: icon('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.8" fill="#f04a0a" stroke="none"/>'),
+  stop: icon('<rect x="6" y="6" width="12" height="12" rx="1" fill="#ff5314" stroke="none"/>'),
   expand: icon('<path d="M9 4H4v5M15 4h5v5M20 15v5h-5M4 15v5h5"/>'),
   install: icon('<path d="M12 3.500v11M7.5 10.5 12 15l4.5-4.500M4.5 19.500h15"/>'),
   share: icon('<path d="M8 9.500H5.500V20.500h13V9.500H16M12 14.500V3.500M8.5 6.5 12 3l3.5 3.5"/>'),

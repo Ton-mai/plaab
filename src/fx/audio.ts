@@ -29,6 +29,8 @@ export class Sound {
   private out: GainNode | null = null;
   /** เสียงปืนแยกสายจากเสียงแจ้งเตือน ไม่โดนบีบจนแบน */
   private guns: GainNode | null = null;
+  /** จุดสุดท้ายก่อนออกลำโพง */
+  private end: AudioNode | null = null;
   private noise: AudioBuffer | null = null;
   private muted = false;
   private readonly clips = new Map<string, AudioBuffer>();
@@ -53,6 +55,7 @@ export class Sound {
       limiter.attack.value = 0.002;
       limiter.release.value = 0.09;
       limiter.connect(this.ctx.destination);
+      this.end = limiter;
       this.out = this.ctx.createGain();
       this.out.connect(this.ctx.createDynamicsCompressor()).connect(limiter);
       this.guns = this.ctx.createGain();
@@ -70,6 +73,15 @@ export class Sound {
     this.muted = muted;
     if (this.out) this.out.gain.value = muted ? 0 : CONFIG.fx.volume;
     if (this.guns) this.guns.gain.value = muted ? 0 : CONFIG.fx.gunVolume;
+  }
+
+  /** แยกเสียงเกมอีกสายไปใส่คลิป */
+  tap(): { stream: MediaStream; end: () => void } | null {
+    const { ctx, end } = this;
+    if (!ctx || !end) return null;
+    const out = ctx.createMediaStreamDestination();
+    end.connect(out);
+    return { stream: out.stream, end: () => end.disconnect(out) };
   }
 
   /** โหลดเสียงของปืนกระบอกนี้ให้ครบก่อนเริ่มเล่น */

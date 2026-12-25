@@ -96,6 +96,9 @@ export class GunView {
   /** ยิงแล้ว ยังไม่ได้ปล่อยควันของนัดนี้ */
   private smoking = false;
   private size = '';
+  /** คลิปที่กำลังอัดขอภาพปืนไปใส่ */
+  private copy: CanvasRenderingContext2D | null = null;
+  private copiedAt = 0;
 
   /** คืน null ถ้าเครื่องไม่มี WebGL เกมยังเล่นได้โดยไม่มีภาพปืน */
   static create(gun: GunId, skin: Skin): GunView | null {
@@ -222,6 +225,12 @@ export class GunView {
     this.act(0, null);
   }
 
+  /** คัดลอกภาพปืนลงผืนนี้ทุกครั้งที่ปืนขยับ ส่ง null เพื่อเลิก */
+  mirror(to: CanvasRenderingContext2D | null): void {
+    this.copy = to;
+    this.wake();
+  }
+
   /** กระสุนที่เหลือจริง ระหว่างรีโหลดซองใหม่จะโผล่มาเต็มเอง */
   setCharge(ammo: number): void {
     if (ammo === this.charge) return;
@@ -313,6 +322,12 @@ export class GunView {
     this.resize();
     const moving = this.arrange(now);
     this.renderer.render(this.scene, this.camera);
+    // ภาพ WebGL หายไปหลังขึ้นจอ ต้องคัดลอกตอนนี้ และปืนไม่ได้วาดทุกเฟรม ภาพสุดท้ายก่อนนิ่งจึงห้ามข้าม
+    if (this.copy && (!moving || now - this.copiedAt >= 1000 / CONFIG.clip.fps - 5)) {
+      this.copiedAt = now;
+      this.copy.globalCompositeOperation = 'copy';
+      this.copy.drawImage(this.canvas, 0, 0, this.copy.canvas.width, this.copy.canvas.height);
+    }
     if (moving) this.raf = requestAnimationFrame(this.frame);
   };
 

@@ -145,6 +145,11 @@ dialog.sheet {
   max-height: 94dvh;
   overflow: auto;
 }
+dialog.clip-sheet { width: min(720px, 94vw); }
+.clip { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(190px, 1fr); gap: 12px 20px; align-items: center; }
+.clip video { width: 100%; max-height: 62dvh; background: #000; }
+.clip-side { display: grid; gap: 8px; }
+.clip-side .main-button { padding-inline: 18px; }
 dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 
 .switches > label {
@@ -720,7 +725,7 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 .timed .self-bar { width: clamp(64px, 10vw, 150px); }
 .timed .notice { top: calc(var(--safe-t) + 56px); }
 
-.in-room .debug { top: calc(var(--safe-t) + 56px); left: var(--safe-l); }
+.in-room .debug { top: calc(var(--safe-t) + 56px); }
 
 /* คนอื่นในห้อง ใต้กระสุน */
 .squad {
@@ -756,6 +761,8 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 .squad .out span { text-decoration: line-through; }
 
 .pause { position: absolute; left: var(--safe-l); top: var(--safe-t); }
+.record { position: absolute; left: var(--safe-l); top: calc(var(--safe-t) + 56px); padding: 0; }
+.record.on { display: flex; align-items: center; gap: 7px; padding: 0 14px 0 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: #fff; background: var(--ink); }
 
 .debug {
   position: absolute;
@@ -886,6 +893,7 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 .rotate { display: none; }
 
 @media (orientation: portrait) {
+  .clip { grid-template-columns: minmax(0, 1fr); }
   .screen-splash { align-items: end; }
   .screen-splash::before { background: linear-gradient(0deg, #eef1f3 18%, #eef1f3c0 34%, #eef1f300 48%); }
   .screen-home::before { background: linear-gradient(180deg, #eef1f3d9, #eef1f300 22% 60%, #eef1f3d9 82%); }

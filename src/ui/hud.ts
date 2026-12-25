@@ -48,6 +48,12 @@ export class Hud {
   readonly reloadButton: HTMLButtonElement;
   readonly aimButton: HTMLButtonElement;
   readonly pauseButton: HTMLButtonElement;
+  readonly recordButton: HTMLButtonElement;
+  /** ฉาก 3D ที่ลอยอยู่ในห้อง มีเฉพาะโหมดโดรน */
+  scene: HTMLCanvasElement | null = null;
+  /** เวลาของจังหวะล่าสุด คลิปที่อัดใช้วาดให้ตรงกับบนจอ */
+  readonly moments = { kick: -Infinity, hit: -Infinity, hurt: -Infinity, zone: 'body' as 'head' | 'body' };
+  aimed: HudState['onTarget'] = null;
   readonly debugPanel: HTMLElement;
 
   private readonly stage: HTMLElement;
@@ -94,6 +100,7 @@ export class Hud {
       <p class="banner" role="status" hidden><strong></strong><span></span></p>
       <pre class="debug" hidden></pre>
       <button class="round-button pause" data-id="pause" type="button" aria-label="พัก">${ICONS.pause}</button>
+      <button class="round-button record" data-id="record" type="button" aria-label="อัดคลิป">${ICONS.record}</button>
       <div class="self" role="img" hidden><span class="self-count">${ICONS.heart}<strong></strong></span><div class="self-life"><span>เลือดคุณ</span><div class="self-bar"><b></b><i></i></div></div></div>
       <ul class="squad" hidden></ul>
       <div class="clock" hidden><p class="ours"><strong></strong><span></span></p><time role="timer"></time><p class="theirs"><strong></strong><span></span></p></div>
@@ -118,6 +125,7 @@ export class Hud {
     this.reloadButton = get('[data-id=reload]');
     this.aimButton = get('[data-id=aim]');
     this.pauseButton = get('[data-id=pause]');
+    this.recordButton = get('[data-id=record]');
     this.debugPanel = get('.debug');
     this.gunLayer = get('.gun-layer');
     this.crossEl = get('.crosshair');
@@ -139,6 +147,22 @@ export class Hud {
   /** ใส่ภาพ 3D ไว้เหนือวิดีโอ แต่ใต้หลอดเลือดและลำแสง */
   mountScene(scene: HTMLCanvasElement): void {
     this.canvas.before(scene);
+    this.scene = scene;
+  }
+
+  /** เวลาที่อัดไปแล้ว ส่ง null เมื่อไม่ได้อัด */
+  setRecording(time: string | null): void {
+    const { recordButton } = this;
+    recordButton.classList.toggle('on', time !== null);
+    recordButton.setAttribute('aria-label', time === null ? 'อัดคลิป' : 'หยุดอัด');
+    const shown = recordButton.querySelector('time');
+    if (time !== null && shown) shown.textContent = time;
+    else recordButton.innerHTML = time === null ? ICONS.record : `${ICONS.stop}<time>${time}</time>`;
+  }
+
+  /** ภาพกระตุกกี่พิกเซลต่อนัด */
+  get kickPx(): number {
+    return Math.min(CONFIG.fx.stageBleed, CONFIG.fx.kickPx * this.spec.kick);
   }
 
   setScore(main: string, detail: string): void {
@@ -220,6 +244,7 @@ export class Hud {
 
   /** จอแดงแวบเดียวเมื่อเราโดนยิง */
   hurt(): void {
+    this.moments.hurt = performance.now();
     this.hurtEl.animate([{ opacity: 1 }, { opacity: 0 }], { duration: CONFIG.fx.hurtMs, easing: 'ease-in' });
   }
 
@@ -241,6 +266,7 @@ export class Hud {
     this.root.classList.toggle('is-reloading', s.reloading);
     this.root.classList.toggle('is-empty', !s.reloading && s.ammo === 0);
     this.crossEl.dataset.on = s.onTarget ?? '';
+    this.aimed = s.onTarget;
   }
 
   setAiming(on: boolean): void {
@@ -258,13 +284,14 @@ export class Hud {
   recoil(): void {
     this.gun?.fire();
     if (this.reducedMotion.matches) return;
+    this.moments.kick = performance.now();
     const duration = CONFIG.fx.recoilMs;
     this.crossEl.animate(
       [{ transform: 'translate(-50%, -50%)' }, { transform: 'translate(-50%, -50%) scale(1.35)', offset: 0.2 }, { transform: 'translate(-50%, -50%)' }],
       { duration },
     );
     this.stage.animate(
-      [{ transform: 'none' }, { transform: `translateY(${Math.min(CONFIG.fx.stageBleed, CONFIG.fx.kickPx * this.spec.kick)}px)`, offset: 0.2 }, { transform: 'none' }],
+      [{ transform: 'none' }, { transform: `translateY(${this.kickPx}px)`, offset: 0.2 }, { transform: 'none' }],
       { duration },
     );
   }
@@ -277,6 +304,8 @@ export class Hud {
   /** กากบาทแวบเดียวกลางเป้าเมื่อยิงโดน */
   hit(zone: 'head' | 'body'): void {
     this.crossEl.dataset.hit = zone;
+    this.moments.hit = performance.now();
+    this.moments.zone = zone;
     this.hitMark.animate(
       [{ opacity: 1, transform: 'scale(1.3)' }, { opacity: 1, transform: 'scale(1)', offset: 0.35 }, { opacity: 0, transform: 'scale(1)' }],
       { duration: CONFIG.fx.hitMarkMs },

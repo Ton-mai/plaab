@@ -35,8 +35,10 @@ export class Game {
   private zoom = 1;
   private lastDebugAt = 0;
   private readonly governor = new Governor();
-  private tipUntil = 0;
+  private tip = { text: '', until: 0 };
   private lastShot = 'ยังไม่ได้ยิง';
+  /** เรียกท้ายทุกเฟรมหลังวาดเสร็จ aim: 0-1 เล็งอยู่แค่ไหน */
+  onDrawn: ((now: number, zoom: number, aim: number) => void) | null = null;
 
   constructor(
     private readonly gun: GunId,
@@ -169,7 +171,12 @@ export class Game {
       if (relief === 'camera-down') this.onSlow();
       else quality.apply(relief);
     }
-    if (this.governor.capped && !capped) this.tipUntil = this.lastFrame + CONFIG.fx.tipMs;
+    if (this.governor.capped && !capped) this.remind(SAVER_TIP);
+  }
+
+  /** ข้อความค้างด้านบนครู่หนึ่ง */
+  remind(text: string): void {
+    this.tip = { text, until: performance.now() + CONFIG.fx.tipMs };
   }
 
   private updateZoom(delta: number): void {
@@ -299,7 +306,8 @@ export class Game {
       reloadProgress: this.weapon.reloadProgress(now),
       onTarget: this.booth.aimedAt(now),
     });
-    hud.setNotice(now < this.tipUntil ? SAVER_TIP : this.booth.notice(now));
+    hud.setNotice(now < this.tip.until ? this.tip.text : this.booth.notice(now));
+    this.onDrawn?.(now, this.zoom, (this.zoom - 1) / (this.spec.zoom - 1));
   }
 
   /** สรุปสั้น ๆ ในหน้าพัก ผู้เล่นแคปจอมาถามได้ */

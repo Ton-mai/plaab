@@ -44,7 +44,7 @@ export function safetyScreen(onAccept: () => void, onBack: () => void): HTMLElem
     `<section class="panel">
      <h1>${TICKS}ก่อนเริ่มเล่น</h1>
      <ul class="rules">
-       <li>${ICONS.person}<div><b>เล่นกับคนที่ยินยอมเท่านั้น</b> ทุกคนที่กล้องจะส่องต้องรู้และตกลงก่อน</div></li>
+       <li>${ICONS.person}<div><b>เล่นกับคนที่ยินยอมเท่านั้น</b> ทุกคนที่กล้องจะส่องต้องรู้และตกลงก่อน รวมถึงตอนอัดคลิป</div></li>
        <li>${ICONS.ban}<div><b>ห้ามเล็งคนแปลกหน้า</b> ถ้ามีคนอื่นเดินเข้ามา ให้ลดกล้องลง</div></li>
        <li>${ICONS.home}<div><b>เล่นในพื้นที่ส่วนตัว</b> เช่น บ้านหรือสนามที่ขออนุญาตแล้ว ไม่เล่นบนถนน</div></li>
        <li>${ICONS.warning}<div><b>ระวังสะดุด</b> มองทางก่อนขยับ อย่าวิ่งหรือเดินถอยหลังขณะมองจอ</div></li>
@@ -206,7 +206,8 @@ function cameraChoice(onChange: () => void): HTMLElement {
   return set;
 }
 
-export function openDialog(title: string, body: Node | string, actions: [label: string, run: () => void][] = []): HTMLDialogElement {
+/** actions: null คือปุ่มอยู่ในเนื้อหาแล้ว */
+export function openDialog(title: string, body: Node | string, actions: [label: string, run: () => void][] | null = []): HTMLDialogElement {
   const dialog = document.createElement('dialog');
   dialog.className = 'panel sheet';
   const heading = document.createElement('h2');
@@ -217,7 +218,7 @@ export function openDialog(title: string, body: Node | string, actions: [label: 
   else dialog.append(body);
   const row = document.createElement('div');
   row.className = 'foot';
-  const buttons = actions.length > 0 ? actions : ([['ปิด', () => {}]] as typeof actions);
+  const buttons = actions === null ? [] : actions.length > 0 ? actions : ([['ปิด', () => {}]] as typeof actions);
   buttons.forEach(([label, run], i) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -229,7 +230,7 @@ export function openDialog(title: string, body: Node | string, actions: [label: 
     });
     row.append(b);
   });
-  dialog.append(row);
+  if (buttons.length > 0) dialog.append(row);
   dialog.addEventListener('close', () => dialog.remove());
   document.querySelector('#app')!.append(dialog);
   dialog.showModal();
@@ -243,6 +244,7 @@ export const HELP_HTML = `<p><b>เล่นกับคนที่ยินย
   <li>เลือกปืนที่หน้าแรกหรือในห้องรอ ปืนกลมือกับไรเฟิลกดค้างแล้วยิงรัว</li>
   <li>กดยิง ถ้าเป้าอยู่ไกลให้กดปุ่มเล็งค้างไว้เพื่อซูม ปล่อยแล้วกลับปกติ</li>
   <li>กระสุนหมดแล้วกดรีโหลด</li>
+  <li>ปุ่มวงกลมส้มใต้ปุ่มพักคืออัดคลิป ได้ภาพ ป้ายบนจอ และเสียงเกม ไม่อัดเสียงพูด กดอีกครั้งเพื่อหยุดแล้วบันทึก</li>
   <li>ห้องเพื่อน: คนหนึ่งสร้างห้อง ที่เหลือใส่รหัส 4 ตัว เล่นได้ 2-4 คน</li>
   <li>เจ้าของห้องเลือกกติกา: จับเวลา 3 หรือ 5 นาที ใครเก็บได้มากสุดชนะ หรือชีวิตเดียว ออกแล้วออกเลย เล่นเดี่ยวหรือเป็นทีมก็ได้</li>
   <li>ตอนนับถอยหลังในห้อง ให้หันกล้องหากัน เกมจะหาทิศของทุกเครื่องเองแล้วรู้ว่ายิงโดนใคร ถือเครื่องไว้หน้าอกจะแม่นที่สุด</li>

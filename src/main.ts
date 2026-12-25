@@ -13,9 +13,11 @@ import type { Room } from './net/room';
 import { PeopleBooth } from './people-booth';
 import { installOffer, promptInstall } from './pwa/install';
 import { startOffline } from './pwa/offline';
+import { Recorder } from './record/recorder';
 import { RoomBooth } from './room-booth';
 import { RoomFlow } from './room-flow';
 import { saveSettings, settings } from './settings';
+import { Clips } from './ui/clips';
 import { Hud } from './ui/hud';
 import { kitPicture } from './ui/pictures';
 import { Overlay } from './ui/overlay';
@@ -43,7 +45,19 @@ let backdrop: string | undefined;
 
 /** ใช้ตัวตรวจจับเดิมซ้ำเมื่อออกแล้วเข้าใหม่ ไม่ต้องโหลดโมเดลอีก */
 let detector: Promise<Detector> | null = null;
-let session: { game: Game; booth: Booth; camera: Camera; hud: Hud; leave: () => void; paused: boolean; menu: HTMLDialogElement | null; unlockZoom: () => void } | null = null;
+interface Session {
+  game: Game;
+  booth: Booth;
+  camera: Camera;
+  hud: Hud;
+  recorder: Recorder;
+  leave: () => void;
+  paused: boolean;
+  menu: HTMLDialogElement | null;
+  unlockZoom: () => void;
+}
+let session: Session | null = null;
+const clips = new Clips();
 let wakeLock: WakeLockSentinel | null = null;
 
 if (params.get('debug') === '1') settings.debug = true;
@@ -68,7 +82,7 @@ const firstVisit = !navigator.serviceWorker?.controller;
 const DETECTOR_NOTE = firstVisit ? 'กำลังเตรียมตัวตรวจจับคน ครั้งแรกโหลดนานหน่อย' : 'กำลังเตรียมตัวตรวจจับคน';
 
 /** หน้าเปิดเกมยังไม่มีอะไรให้เสีย จึงโหลดหน้าใหม่เพื่ออัปเดตได้ */
-const onSplash = () => document.querySelector('.screen-splash') !== null;
+const onSplash = () => document.querySelector('.screen-splash') !== null && clips.count === 0;
 
 function loadDetector(): Promise<Detector> {
   detector ??= createDetector({
@@ -244,7 +258,10 @@ async function openSession(
 
   const game = new Game(gunId, hud, overlay, booth, sound, pauseGame, () => camera.lower());
   booth.attach?.(game);
-  session = { game, booth, camera, hud, leave, paused: false, menu: null, unlockZoom: lockZoom(hud.root) };
+  const recorder = new Recorder(hud, overlay, gun, sound, () => void keepClip('อัดครบเวลาแล้ว'));
+  game.onDrawn = (now, zoom, aim) => recorder.frame(now, zoom, aim);
+  hud.recordButton.addEventListener('click', () => void toggleRecording());
+  session = { game, booth, camera, hud, recorder, leave, paused: false, menu: null, unlockZoom: lockZoom(hud.root) };
   camera.onLost = () => cameraLost(retry, leave);
   gun?.setGun(gunId);
   hud.mountGun();
@@ -273,29 +290,89 @@ async function openDrones(hud: Hud, overlay: Overlay, say: (text: string) => voi
   return new DroneBooth(hud, overlay, drones, spec);
 }
 
-function pauseGame(): void {
+/** หยุดเกมไว้ระหว่างที่หน้าต่างนี้เปิดอยู่ ปิดด้วยปุ่มหรือปุ่มย้อนกลับของเครื่องก็กลับเข้าเกมเหมือนกัน */
+function holdGame(open: (resume: () => void) => HTMLDialogElement | null): void {
   if (!session || session.paused) return;
   const current = session;
   current.paused = true;
   current.game.pause();
+  current.recorder.pause();
+  const resume = () => {
+    if (session !== current) return;
+    current.paused = false;
+    current.menu = null;
+    current.recorder.resume();
+    current.game.start();
+  };
+  current.menu = open(resume);
+  if (!current.menu) resume();
+}
+
+function pauseGame(): void {
+  holdGame((resume) => {
+    const dialog = pauseMenu(session!);
+    dialog.addEventListener('close', resume);
+    return dialog;
+  });
+}
+
+function pauseMenu(current: Session): HTMLDialogElement {
   // ในห้อง คนอื่นยังเล่นอยู่ พักได้แค่จอของเรา
   const body = settingsList(applySettings);
   const status = document.createElement('p');
   status.className = 'device-status';
   status.textContent = current.game.status(performance.now());
+  if (clips.count > 0) {
+    const open = Object.assign(document.createElement('button'), { type: 'button', className: 'small-button', textContent: 'ดูคลิปที่อัดไว้' });
+    open.addEventListener('click', () => clips.show(() => (open.hidden = clips.count === 0)));
+    body.prepend(open);
+  }
   body.append(status);
-  const dialog = openDialog(rooms.active ? 'คนอื่นยังเล่นอยู่' : 'พักเกม', body, [
+  return openDialog(rooms.active ? 'คนอื่นยังเล่นอยู่' : 'พักเกม', body, [
     ['ออก', current.leave],
     ['เล่นต่อ', () => {}],
   ]);
-  current.menu = dialog;
-  // ปิดด้วยปุ่มเล่นต่อหรือปุ่มย้อนกลับของเครื่องก็กลับเข้าเกมเหมือนกัน
-  dialog.addEventListener('close', () => {
-    if (session !== current) return;
-    current.paused = false;
-    current.menu = null;
-    current.game.start();
-  });
+}
+
+// ---- อัดคลิป ----
+
+const CLIP_KEPT = 'เก็บคลิปแล้ว บันทึกได้ตอนพัก';
+
+async function toggleRecording(): Promise<void> {
+  if (!session) return;
+  const { recorder } = session;
+  if (!recorder.active) {
+    if (!recorder.start()) openDialog('เครื่องนี้อัดในเกมไม่ได้', '<p>ใช้ปุ่มบันทึกหน้าจอของเครื่องแทน แล้วกลับมาเล่นต่อได้เลย</p>');
+    return;
+  }
+  // ในห้องคนอื่นยังยิงเราอยู่ ไม่เปิดหน้าต่างมาบังจอ
+  if (rooms.active) await keepClip('');
+  else {
+    await storeClip(recorder);
+    holdGame((resume) => clips.show(resume));
+  }
+}
+
+/** หยุดอัดแล้วเก็บไว้ ให้บันทึกตอนพักหรือจบเกม */
+async function keepClip(reason: string): Promise<void> {
+  const current = session;
+  if (!current?.recorder.active) return;
+  const kept = await storeClip(current.recorder);
+  if (kept) current.game.remind(`${reason} ${CLIP_KEPT}`.trim());
+}
+
+async function storeClip(recorder: Recorder): Promise<boolean> {
+  if (!recorder.active) return false;
+  const clip = await recorder.stop();
+  if (clip) clips.add(clip);
+  else session?.game.remind('อัดไม่สำเร็จ ลองใช้ปุ่มบันทึกหน้าจอของเครื่อง');
+  return clip !== null;
+}
+
+/** ออกจากเกมแล้ว ถามเรื่องคลิปที่ยังไม่ได้บันทึก */
+async function offerClips(recorder: Recorder): Promise<void> {
+  await storeClip(recorder);
+  if (!session) clips.show();
 }
 
 function cameraLost(retry: () => void, leave: () => void): void {
@@ -322,12 +399,14 @@ function endSession(): void {
 
 function closeSession(): void {
   if (!session) return;
-  const { game, camera, hud, unlockZoom, menu } = session;
+  const { game, camera, hud, recorder, unlockZoom, menu } = session;
   session = null;
   menu?.close();
   unlockZoom();
   camera.onLost = null;
   game.stop();
+  // หยุดอัดก่อนปิดกล้อง ภาพสุดท้ายจะได้ไม่ดำ
+  void offerClips(recorder);
   camera.stop();
   hud.destroy();
 }
@@ -353,9 +432,14 @@ async function keepAwake(): Promise<void> {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') return;
+  if (document.visibilityState !== 'visible') {
+    // มือถือปิดกล้องและตัวอัดของแอปที่ไม่ได้เปิดอยู่ เก็บส่วนที่อัดแล้วไว้ก่อน
+    void keepClip('');
+    return;
+  }
   if (session || rooms.active) void keepAwake();
   if (!session) return;
+  if (clips.count > 0) session.game.remind(CLIP_KEPT);
   sound.unlock();
   const { camera } = session;
   camera.resume().catch(() => camera.onLost?.());

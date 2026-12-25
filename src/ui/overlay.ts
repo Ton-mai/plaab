@@ -60,6 +60,11 @@ export class Overlay {
     this.measure.read();
   }
 
+  /** ไม่มีอะไรบนผืนนี้ */
+  get blank(): boolean {
+    return !this.drawn;
+  }
+
   private get ctx(): CanvasRenderingContext2D {
     this.drawn = true;
     return this.pen;
