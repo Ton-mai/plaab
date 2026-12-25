@@ -90,7 +90,13 @@ export class Recorder {
     // เผื่อไว้เล็กน้อย จอ 60 ภาพต่อวินาทีจะได้ลงทุกสองเฟรมพอดี
     if (gap < 1000 / (take.frameMs > CONFIG.graphics.smoothMs ? lightFps : fps) - 5) return;
     take.drawnAt = now;
-    take.picture.draw(now, zoom, aim);
+    try {
+      take.picture.draw(now, zoom, aim);
+    } catch (error) {
+      console.warn('วาดคลิปไม่ได้', error);
+      this.onCut();
+      return;
+    }
     const heard = take.audio?.alive() ?? false;
     if (take.recorder.state === 'inactive') {
       if (now >= take.readyAt + (heard || !take.audio ? 0 : SOUND_PATIENCE_MS)) this.roll(take, heard);

@@ -21,7 +21,7 @@ import { Clips } from './ui/clips';
 import { Hud } from './ui/hud';
 import { kitPicture } from './ui/pictures';
 import { Overlay } from './ui/overlay';
-import { lockZoom } from './ui/zoom-lock';
+import { lockZoom, onTap } from './ui/zoom-lock';
 import {
   CAMERA_HELP, HELP_HTML, HOME_SCREEN_HTML, homeScreen, loadingScreen, modesScreen, openDialog, problemScreen, safetyScreen,
   settingsList, splashScreen,
@@ -260,7 +260,7 @@ async function openSession(
   booth.attach?.(game);
   const recorder = new Recorder(hud, overlay, gun, sound, () => void keepClip('อัดครบเวลาแล้ว'));
   game.onDrawn = (now, zoom, aim) => recorder.frame(now, zoom, aim);
-  hud.recordButton.addEventListener('click', () => void toggleRecording());
+  onTap(hud.recordButton, () => void toggleRecording());
   session = { game, booth, camera, hud, recorder, leave, paused: false, menu: null, unlockZoom: lockZoom(hud.root) };
   camera.onLost = () => cameraLost(retry, leave);
   gun?.setGun(gunId);

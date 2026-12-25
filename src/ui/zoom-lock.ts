@@ -1,7 +1,7 @@
 /**
  * กันเบราว์เซอร์ซูมหน้าเว็บระหว่างเล่น คืนฟังก์ชันสำหรับเลิกกัน
  * Safari บน iPhone นับการกดยิงรัว ๆ เป็นแตะสองครั้งเพื่อซูม และนับสองนิ้ว (เล็งพร้อมยิง) เป็นการถ่างจอ
- * touch-action อย่างเดียวกันไม่อยู่ ต้องยกเลิกที่ touchstart ปุ่มในเกมใช้ pointerdown จึงยังทำงาน
+ * touch-action อย่างเดียวกันไม่อยู่ ต้องยกเลิกที่ touchstart นิ้วแตะแล้วจึงไม่เกิด click ปุ่มในเกมต้องใช้ pointerdown หรือ onTap
  */
 export function lockZoom(game: HTMLElement): () => void {
   const listeners = new AbortController();
@@ -29,4 +29,17 @@ export function lockZoom(game: HTMLElement): () => void {
     listeners.abort();
     viewport.content = original;
   };
+}
+
+/** แตะปุ่มในเกม ใช้แทน click ซึ่ง lockZoom ตัดทิ้ง และกดได้แม้อีกนิ้วยิงหรือเล็งค้างอยู่ */
+export function onTap(button: HTMLElement, action: () => void): void {
+  button.addEventListener('pointerup', (e) => {
+    const { left, right, top, bottom } = button.getBoundingClientRect();
+    // เลื่อนนิ้วออกจากปุ่มก่อนยก คือเปลี่ยนใจ
+    if (e.button === 0 && e.clientX >= left && e.clientX <= right && e.clientY >= top && e.clientY <= bottom) action();
+  });
+  // กดจากแป้นพิมพ์มีแค่ click
+  button.addEventListener('click', (e) => {
+    if (e.detail === 0) action();
+  });
 }
