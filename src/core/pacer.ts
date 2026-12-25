@@ -3,7 +3,8 @@ import { CONFIG } from '../config';
 /**
  * คุมความถี่การตรวจจับ
  * - ตรวจจับช้า: เว้นระยะเพิ่มให้ใช้เวลาไม่เกินสัดส่วน duty
- * - UI เริ่มกระตุก (GPU ถูกแย่ง): ผ่อนเพิ่มทีละนิด และค่อย ๆ คืนเมื่อหายกระตุก
+ * - UI กระตุกมาก (GPU ถูกแย่ง): ผ่อนเพิ่มทีละนิด และค่อย ๆ คืนเมื่อหายกระตุก
+ * - rest: ตัวคุมความลื่นสั่งให้พักนานขึ้น
  */
 export class DetectionPacer {
   private infer: number | null = null;
@@ -12,6 +13,7 @@ export class DetectionPacer {
 
   constructor(
     private readonly duty: number,
+    private readonly rest: () => number = () => 1,
     private readonly cfg: typeof CONFIG.pacing = CONFIG.pacing,
   ) {}
 
@@ -21,7 +23,7 @@ export class DetectionPacer {
 
   get intervalMs(): number {
     const { minIntervalMs, maxIntervalMs } = this.cfg;
-    const wanted = Math.max(minIntervalMs, this.inferMs / this.duty) * this.backoff;
+    const wanted = Math.max(minIntervalMs, this.inferMs / this.duty) * Math.max(this.backoff, this.rest());
     return Math.min(maxIntervalMs, wanted);
   }
 

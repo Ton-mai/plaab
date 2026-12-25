@@ -42,6 +42,8 @@ export function buildSet(): { room: THREE.Group; podium: THREE.Group } {
   for (let i = -8; i <= 8; i++) kit.add(new THREE.PlaneGeometry(0.03, 60).rotateX(-Math.PI / 2), joint, i * 2.3, FLOOR_Y + 0.004, 25);
   for (let i = 0; i < 9; i++) kit.add(new THREE.PlaneGeometry(50, 0.03).rotateX(-Math.PI / 2), joint, 0, FLOOR_Y + 0.004, z + 1.6 + i * 2.3);
   kit.build(room);
+  // ห้องอยู่ไกลหลังปืน เงาของห้องเองแทบมองไม่เห็น แต่ต้องวาดห้องซ้ำทุกเฟรม
+  for (const mesh of room.children) mesh.castShadow = false;
 
   const podium = new THREE.Group();
   const disc = (radius: number, y: number, thickness: number, material: THREE.Material) =>

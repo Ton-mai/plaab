@@ -5,6 +5,8 @@ import { quality } from '../quality';
 export interface Studio {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
+  /** เงาตามขั้นความสวยปัจจุบัน */
+  fitShadow(): void;
 }
 
 /**
@@ -40,15 +42,24 @@ export function createStudio(onRestore: () => void, { shadows = false } = {}): S
     return l;
   };
   const key = light('#ffffff', 1.9, 2.5, 7, 4.5);
+  const fitShadow = () => {
+    const { shadow } = key;
+    if (shadow.mapSize.x === quality.shadowSize) return;
+    shadow.mapSize.setScalar(quality.shadowSize);
+    // three.js สร้างแผ่นใหม่ให้เองตอนวาด
+    shadow.map?.depthTexture?.dispose();
+    shadow.map?.dispose();
+    shadow.map = null;
+  };
   if (shadows) {
     renderer.shadowMap.enabled = true;
     key.castShadow = true;
-    key.shadow.mapSize.setScalar(quality.shadowSize);
+    fitShadow();
     key.shadow.normalBias = 0.015;
     key.shadow.radius = 3;
     Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 18 });
   }
   light('#e8f0ff', 0.45, -6, 2, 2);
   light('#ffffff', 0.8, 3, 1, -6);
-  return { renderer, scene };
+  return { renderer, scene, fitShadow };
 }

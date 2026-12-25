@@ -27,6 +27,7 @@ import type { Detector } from './vision/detector';
  * รู้ว่าใครเป็นใครจากการเทียบภาพในกล้องกับเซนเซอร์ของทุกเครื่อง คนนอกจึงไม่นับ
  */
 export class RoomBooth implements Booth {
+  readonly watches = true;
   private readonly watcher: PeopleWatcher;
   /** ทุกคนนอกจากเรา รวมเพื่อนร่วมทีม เพราะต้องแยกให้ออกว่าใครเป็นใคร */
   private readonly others: readonly number[];

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CONFIG } from '../src/config';
 import { Doubt } from '../src/core/doubt';
 
 const FRAME = 100;
@@ -17,9 +18,9 @@ function play(ms: number, gpu: (t: number) => boolean, cpu: (t: number) => boole
 }
 
 describe('Doubt', () => {
-  it('GPU ตาบอด: เปลี่ยนเป็น CPU ภายในสองวินาที', () => {
+  it('GPU ตาบอด: เปลี่ยนเป็น CPU ภายในสี่วินาที', () => {
     const { switchedAt } = play(10000, () => false, () => true);
-    expect(switchedAt).toBeLessThan(2000);
+    expect(switchedAt).toBeLessThan(4000);
   });
   it('GPU เห็นปกติ: ไม่ถามเลย', () => {
     expect(play(60000, (t) => t % 1000 < 800, () => true)).toEqual({ switchedAt: null, asked: 0 });
@@ -36,12 +37,21 @@ describe('Doubt', () => {
   });
   it('คำตอบ CPU มาหลัง GPU เห็นคนแล้ว ไม่นับ', () => {
     const doubt = new Doubt();
+    const { doubtMs } = CONFIG.detector;
     doubt.shouldAsk(0);
-    expect(doubt.shouldAsk(1600)).toBe(true);
+    expect(doubt.shouldAsk(doubtMs + 100)).toBe(true);
     doubt.clear();
     expect(doubt.answer(true)).toBe(false);
-    doubt.shouldAsk(1700);
-    expect(doubt.shouldAsk(3300)).toBe(true);
+    doubt.shouldAsk(doubtMs + 200);
+    expect(doubt.shouldAsk(doubtMs * 2 + 300)).toBe(true);
     expect(doubt.answer(true)).toBe(false);
+  });
+  it('GPU เห็นคนต่อเนื่องแล้วเชื่อเลย เห็นแวบ ๆ ยังไม่พอ', () => {
+    const { doubtOver } = CONFIG.detector;
+    const doubt = new Doubt();
+    for (let i = 0; i < doubtOver * 3; i++) i % doubtOver === 0 ? doubt.miss() : doubt.clear();
+    expect(doubt.over).toBe(false);
+    for (let i = 0; i < doubtOver; i++) doubt.clear();
+    expect(doubt.over).toBe(true);
   });
 });

@@ -19,6 +19,10 @@ describe('parseSettings', () => {
     expect(parseSettings('{"lens":null}').lens).toBeNull();
     expect(parseSettings('{"agreed":"yes","lens":5}')).toEqual(defaults);
   });
+  it('จำว่า GPU ใช้ได้กับเบราว์เซอร์รุ่นไหน', () => {
+    expect(parseSettings('{"gpuWorksOn":"Safari 26"}').gpuWorksOn).toBe('Safari 26');
+    expect(parseSettings('{"gpuWorksOn":true}').gpuWorksOn).toBeUndefined();
+  });
   it('เลือกความชัดกล้องได้ทุกขั้น iPhone ไม่มี 4K', () => {
     expect(cameraChoices('Android')).toEqual([720, 1080, 1440, 2160]);
     expect(cameraChoices('iPhone')).toEqual([720, 1080, 1440]);

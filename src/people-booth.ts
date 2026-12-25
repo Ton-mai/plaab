@@ -11,6 +11,7 @@ import type { Detector } from './vision/detector';
 
 /** โหมดซ้อมกับเพื่อน เครื่องเดียว ทุกคนในภาพเป็นเป้า */
 export class PeopleBooth implements Booth {
+  readonly watches = true;
   private readonly health = new HealthBook();
   private readonly reviveAt = new Map<number, number>();
   private readonly watcher: PeopleWatcher;

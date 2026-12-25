@@ -52,6 +52,15 @@ sound.setMuted(!settings.sound);
 function show(el: HTMLElement): void {
   gun?.unmount();
   app.replaceChildren(el);
+  if (detectorReady) keepOffline();
+}
+
+let detectorReady = false;
+
+/** เก็บเกมลงเครื่องราว 25 MB ทำตอนอยู่ในเมนูหรือห้องรอ ระหว่างเล่นจะทำให้กระตุก */
+function keepOffline(): void {
+  detectorReady = true;
+  if (!document.querySelector('.game')) void startOffline(onSplash);
 }
 
 /** ยังไม่เคยเก็บเกมลงเครื่อง ต้องโหลดตัวตรวจจับราว 20 MB */
@@ -68,7 +77,7 @@ function loadDetector(): Promise<Detector> {
   }).then(
     (ready) => {
       // เปิดครั้งแรก: รอโมเดลโหลดเสร็จก่อนค่อยเก็บเกมลงเครื่อง จะได้ไม่แย่งเน็ตกัน
-      void startOffline(onSplash);
+      keepOffline();
       return ready;
     },
     (error: unknown) => {
@@ -273,8 +282,8 @@ function pauseGame(): void {
   const body = settingsList(applySettings);
   const status = document.createElement('p');
   status.className = 'device-status';
-  status.textContent = current.booth.status?.(performance.now()) ?? '';
-  if (status.textContent) body.append(status);
+  status.textContent = current.game.status(performance.now());
+  body.append(status);
   const dialog = openDialog(rooms.active ? 'คนอื่นยังเล่นอยู่' : 'พักเกม', body, [
     ['ออก', current.leave],
     ['เล่นต่อ', () => {}],
@@ -353,5 +362,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 goSplash();
+// เตรียมตัวตรวจจับตั้งแต่หน้าเปิดเกม ถึงตอนเข้าเกมจะได้ไม่ต้องรอ
+setTimeout(() => loadDetector().catch(() => {}), 600);
 // เคยเก็บเกมไว้แล้ว: เช็กเวอร์ชันใหม่ทันที
 if (navigator.serviceWorker?.controller) void startOffline(onSplash);

@@ -939,8 +939,9 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   60%, to { transform: rotate(-90deg); }
 }
 
-/* จอแคบ แถวบนมีที่ไม่พอสำหรับหลอดเลือดกับนาฬิกา */
+/* จอแคบ แถวบนมีที่ไม่พอสำหรับข้อความ หลอดเลือดกับนาฬิกา */
 @media (max-width: 760px) {
+  .notice { top: calc(var(--safe-t) + 56px); }
   .timed .self-life,
   .timed .rounds { display: none; }
   .timed .self-count,
@@ -993,4 +994,4 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 }
 
 /* สรุปกล้องและตัวตรวจจับในหน้าพัก ให้แคปจอมาถามได้ */
-.device-status { margin: 10px 0 0; font-size: 0.86rem; line-height: 1.4; color: var(--sub); }
+.device-status { margin: 10px 0 0; white-space: pre-line; font-size: 0.86rem; line-height: 1.4; color: var(--sub); }

@@ -44,7 +44,9 @@ const NOTCH_HP = 25;
 
 /** วาดกรอบ หลอดเลือด ลำแสง และตัวเลขดาเมจทับวิดีโอ */
 export class Overlay {
-  private readonly ctx: CanvasRenderingContext2D;
+  private readonly pen: CanvasRenderingContext2D;
+  /** มีอะไรค้างอยู่บนจอ ถ้าว่างอยู่แล้วไม่ต้องลบซ้ำ เบราว์เซอร์จะได้ไม่ประกอบภาพใหม่ */
+  private drawn = false;
   private readonly measure: Measure;
   width = 0;
   height = 0;
@@ -53,9 +55,14 @@ export class Overlay {
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   constructor(private readonly canvas: HTMLCanvasElement) {
-    this.ctx = canvas.getContext('2d')!;
+    this.pen = canvas.getContext('2d')!;
     this.measure = new Measure(canvas);
     this.measure.read();
+  }
+
+  private get ctx(): CanvasRenderingContext2D {
+    this.drawn = true;
+    return this.pen;
   }
 
   /** ปรับขนาดเมื่อจอหมุนหรือความละเอียดเปลี่ยน */
@@ -69,7 +76,7 @@ export class Overlay {
     }
     this.width = width;
     this.height = height;
-    this.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    this.pen.setTransform(ratio, 0, 0, ratio, 0, 0);
   }
 
   /** วาดเอฟเฟกต์ตอนยิงทุกแบบหนึ่งครั้งใต้หน้าโหลด การ์ดจอเตรียมวิธีวาดไว้ก่อน นัดแรกจะได้ไม่สะดุด */
@@ -91,7 +98,8 @@ export class Overlay {
   }
 
   clear(): void {
-    this.ctx.clearRect(0, 0, this.width, this.height);
+    if (this.drawn) this.pen.clearRect(0, 0, this.width, this.height);
+    this.drawn = false;
   }
 
   /** กลางจอ ตรงกับเป้าเล็ง เพราะ stage ล้นออกเท่ากันทุกด้าน */

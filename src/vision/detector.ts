@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import { Doubt } from '../core/doubt';
 import type { Rect } from '../core/geometry';
+import { saveSettings, settings } from '../settings';
 import { openLink, type Link } from './link';
 import type { Delegate, EngineOptions, EngineResult } from './pose-engine';
 
@@ -50,7 +51,8 @@ class WorkerDetector implements Detector {
   /** ตัวบน CPU เปิดเฉพาะตอนสงสัยว่า GPU เพี้ยน ทำงานแยก ตัวหลักไม่ต้องรอ */
   private witness: Link | null = null;
   private asking = false;
-  private canAsk = true;
+  /** เคยพิสูจน์แล้วว่า GPU ใช้ได้กับเบราว์เซอร์รุ่นนี้ ไม่ต้องสงสัยอีก */
+  private canAsk = settings.gpuWorksOn !== navigator.userAgent;
   /** พิสูจน์แล้วว่าดีกว่าตัวหลัก เริ่มใช้เฟรมถัดไป */
   private better: Link | null = null;
 
@@ -90,9 +92,13 @@ class WorkerDetector implements Detector {
   private check(video: HTMLVideoElement, seen: boolean): void {
     // บอกทุกครั้งที่ GPU เห็นคน แม้ยังรอ CPU อยู่ คำตอบที่ค้างจะได้ไม่ถูกนับ
     if (seen) this.doubt.clear();
-    if (this.asking || !this.canAsk) return;
-    if (seen) this.dismiss();
-    else if (this.doubt.shouldAsk(performance.now())) void this.ask(video);
+    else this.doubt.miss();
+    if (!this.canAsk) return;
+    if (this.doubt.over) {
+      this.canAsk = false;
+      saveSettings({ gpuWorksOn: navigator.userAgent });
+      if (!this.asking) this.dismiss();
+    } else if (!seen && !this.asking && this.doubt.shouldAsk(performance.now())) void this.ask(video);
   }
 
   private async ask(video: HTMLVideoElement): Promise<void> {
@@ -112,7 +118,7 @@ class WorkerDetector implements Detector {
       this.dismiss();
     } finally {
       this.asking = false;
-      if (this.link.delegate === 'CPU') this.dismiss();
+      if (this.link.delegate === 'CPU' || !this.canAsk) this.dismiss();
     }
   }
 

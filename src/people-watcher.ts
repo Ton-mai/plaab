@@ -8,6 +8,7 @@ import { decodePoses } from './core/pose';
 import { Scanner } from './core/scanner';
 import { evaluateShot, type ShotResult, type ShotTarget } from './core/shooting';
 import { carried, Tracker, type Camera, type Track } from './core/tracker';
+import { quality } from './quality';
 import type { Overlay, OverlayTarget } from './ui/overlay';
 import type { Detector } from './vision/detector';
 
@@ -57,7 +58,7 @@ export class PeopleWatcher {
     private readonly options: WatcherOptions,
   ) {
     const { workerDuty, mainThreadDuty } = CONFIG.pacing;
-    this.pacer = new DetectionPacer(detector.info.thread === 'worker' ? workerDuty : mainThreadDuty);
+    this.pacer = new DetectionPacer(detector.info.thread === 'worker' ? workerDuty : mainThreadDuty, () => quality.rest);
   }
 
   start(now: number): void {

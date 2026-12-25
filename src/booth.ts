@@ -15,6 +15,8 @@ export interface ShotOutcome {
 
 /** เป้าของแต่ละโหมด: คนจริงหรือโดรน ส่วนปืน ปุ่ม และจังหวะเกมอยู่ใน Game */
 export interface Booth {
+  /** โหมดนี้ใช้ตัวตรวจจับคน ซึ่งแย่งการ์ดจอกับจอ */
+  readonly watches?: boolean;
   /** ผลที่รู้ทีหลังแจ้งผ่าน Game.report */
   attach?(game: Game): void;
   /** เริ่มหรือเล่นต่อหลังพัก */

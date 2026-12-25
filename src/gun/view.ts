@@ -65,6 +65,7 @@ export class GunView {
   readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
+  private readonly fitShadow: () => void;
   private readonly camera = new THREE.PerspectiveCamera(38, 1, 0.05, 50);
   /** ห่อปืนไว้ หมุนรอบจุดกลางได้ตอนโชว์ */
   private readonly rig = new THREE.Group();
@@ -110,6 +111,7 @@ export class GunView {
     const studio = createStudio(() => this.restored(), { shadows: true });
     this.renderer = studio.renderer;
     this.scene = studio.scene;
+    this.fitShadow = studio.fitShadow;
     this.canvas = this.renderer.domElement;
     this.measure = new Measure(this.canvas, () => this.wake());
 
@@ -301,7 +303,8 @@ export class GunView {
   private readonly frame = (stamp: number): void => {
     this.raf = 0;
     if (!this.canvas.isConnected) return;
-    if (stamp - this.lastStamp < CONFIG.pacing.minFrameMs) {
+    const idle = this.pose !== 'hand' && this.dragX === null && Math.abs(this.yaw) < 0.01;
+    if (stamp - this.lastStamp < (idle ? CONFIG.pacing.showcaseFrameMs : CONFIG.pacing.minFrameMs)) {
       this.raf = requestAnimationFrame(this.frame);
       return;
     }
@@ -319,6 +322,7 @@ export class GunView {
     const size = `${w}x${h}@${ratio}`;
     if (size === this.size || w === 0 || h === 0) return;
     this.size = size;
+    this.fitShadow();
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;

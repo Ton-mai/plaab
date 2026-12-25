@@ -154,6 +154,15 @@ describe('DetectionPacer', () => {
     expect(p.intervalMs).toBe(CONFIG.pacing.minIntervalMs);
   });
 
+  it('ตัวคุมความลื่นสั่งให้พัก เว้นนานขึ้นตามที่สั่ง', () => {
+    let rest = 1;
+    const p = new DetectionPacer(0.8, () => rest);
+    p.onInference(40);
+    expect(p.intervalMs).toBe(50);
+    rest = 1.7;
+    expect(p.intervalMs).toBeCloseTo(85);
+  });
+
   it('โหมดประหยัดแบตของ iPhone (30 FPS) ไม่นับว่ากระตุก', () => {
     const p = new DetectionPacer(0.8);
     for (let i = 0; i < 300; i++) p.onFrame(33.4);

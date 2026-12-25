@@ -10,6 +10,8 @@ import type { Hud } from './ui/hud';
 import { Impact, type ImpactKind } from './ui/impact';
 import { COLORS, type Overlay, type Popup } from './ui/overlay';
 
+const SAVER_TIP = 'จอช้า ลองปิดโหมดประหยัดแบต';
+
 /** ปืน ปุ่ม และลูปเกมที่ทุกโหมดใช้ร่วมกัน เป้าเป็นหน้าที่ของ Booth */
 export class Game {
   private readonly weapon: Weapon;
@@ -33,6 +35,7 @@ export class Game {
   private zoom = 1;
   private lastDebugAt = 0;
   private readonly governor = new Governor();
+  private tipUntil = 0;
   private lastShot = 'ยังไม่ได้ยิง';
 
   constructor(
@@ -161,14 +164,12 @@ export class Game {
   };
 
   private watchSpeed(delta: number): void {
-    switch (this.governor.update(delta, quality.canLower)) {
-      case 'graphics-down':
-        return quality.lower();
-      case 'graphics-up':
-        return quality.raise();
-      case 'camera-down':
-        return this.onSlow();
+    const { capped } = this.governor;
+    for (const relief of this.governor.update(delta, { ...quality.can, detector: this.booth.watches === true && quality.can.detector })) {
+      if (relief === 'camera-down') this.onSlow();
+      else quality.apply(relief);
     }
+    if (this.governor.capped && !capped) this.tipUntil = this.lastFrame + CONFIG.fx.tipMs;
   }
 
   private updateZoom(delta: number): void {
@@ -298,7 +299,12 @@ export class Game {
       reloadProgress: this.weapon.reloadProgress(now),
       onTarget: this.booth.aimedAt(now),
     });
-    hud.setNotice(this.booth.notice(now));
+    hud.setNotice(now < this.tipUntil ? SAVER_TIP : this.booth.notice(now));
+  }
+
+  /** สรุปสั้น ๆ ในหน้าพัก ผู้เล่นแคปจอมาถามได้ */
+  status(now: number): string {
+    return [this.governor.capped && SAVER_TIP, `จอ ${this.fps.toFixed(0)} ภาพ/วินาที ${quality.summary}`, this.booth.status?.(now)].filter(Boolean).join('\n');
   }
 
   private writeDebug(now: number): void {
@@ -308,7 +314,7 @@ export class Game {
     debugPanel.textContent = [
       `จอ ${this.fps.toFixed(0)} FPS`,
       ...this.booth.debugLines(now),
-      `วิดีโอ ${video.videoWidth}x${video.videoHeight} จอ ${this.overlay.width}x${this.overlay.height} ซูม ${this.zoom.toFixed(1)} ภาพ ${quality.ratio}x`,
+      `วิดีโอ ${video.videoWidth}x${video.videoHeight} จอ ${this.overlay.width}x${this.overlay.height} ซูม ${this.zoom.toFixed(1)} ภาพ ${quality.ratio}x ${quality.summary}`,
       `นัดล่าสุด: ${this.lastShot}`,
     ].join('\n');
   }

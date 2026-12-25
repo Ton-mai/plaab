@@ -38,6 +38,8 @@ export interface Settings {
   agreed: boolean;
   /** กล้องหลังตัวที่โฟกัสได้ null คือตัวที่ระบบให้มา undefined คือยังไม่เคยเลือก */
   lens?: string | null | undefined;
+  /** เบราว์เซอร์รุ่นที่พิสูจน์แล้วว่าตัวตรวจจับบน GPU เห็นคน อัปเดตแล้วต้องพิสูจน์ใหม่ */
+  gpuWorksOn?: string | undefined;
 }
 
 const KEY = 'plaab.settings';
@@ -66,6 +68,7 @@ export function parseSettings(raw: string | null): Settings {
     rules: parseRules(saved.rules),
     agreed: flag('agreed'),
     lens: typeof saved.lens === 'string' || saved.lens === null ? saved.lens : undefined,
+    gpuWorksOn: typeof saved.gpuWorksOn === 'string' ? saved.gpuWorksOn : undefined,
   };
 }
 
