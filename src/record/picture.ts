@@ -1,9 +1,11 @@
+import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { coverBox } from '../core/clip';
 import type { GunView } from '../gun/view';
 import type { Hud } from '../ui/hud';
 import { Measure } from '../ui/measure';
-import type { Overlay } from '../ui/overlay';
+import { Overlay } from '../ui/overlay';
+import type { Box, Compositor } from './compositor';
 import { HudPicture } from './hud-picture';
 
 /** ย่อจอทั้งจอลงในคลิป: พิกัดบนจอ x scale + x */
@@ -18,120 +20,143 @@ const BRACKET = new Path2D('M-30-19V-24L-24-30H-19');
 const HIT = new Path2D('M0-26v13');
 const EDGE = 'rgb(21 24 27 / 0.7)';
 const HOT = '#ff5314';
+/** ผืนของเป้าเล็งกว้างกี่พิกเซลบนจอ พอดีตอนเป้าขยายสุด */
+const MARK_SIZE = 104;
 
 /** ขึ้นเร็วแล้วค่อยลง เหมือนจังหวะกระตุกใน Hud.recoil */
 const jolt = (t: number) => (t < 0 || t >= 1 ? 0 : t < 0.2 ? t / 0.2 : (1 - t) / 0.8);
 
+/** ผืน 2D ที่ส่งให้การ์ดจอเมื่อเปลี่ยน วาดด้วยซีพียูล้วน เพราะ Safari ต้องอ่านพิกเซลกลับมาส่งอยู่ดี */
+class Sheet {
+  readonly canvas = document.createElement('canvas');
+  readonly texture = new THREE.CanvasTexture(this.canvas);
+  private size = '';
+
+  constructor() {
+    this.texture.flipY = false;
+    this.texture.premultiplyAlpha = true;
+    this.texture.generateMipmaps = false;
+    this.texture.minFilter = THREE.LinearFilter;
+  }
+
+  changed(): void {
+    const { width, height } = this.canvas;
+    const size = `${width}x${height}`;
+    // ที่ในการ์ดจอจองขนาดไว้ตายตัว เปลี่ยนขนาดต้องจองใหม่
+    if (size !== this.size) this.texture.dispose();
+    this.size = size;
+    this.texture.needsUpdate = true;
+  }
+}
+
 /** ประกอบภาพหนึ่งเฟรมของคลิปจากกล้อง โดรน เอฟเฟกต์ ปืน และป้ายบนจอ */
 export class Picture {
-  readonly canvas = document.createElement('canvas');
-  private readonly ctx: CanvasRenderingContext2D;
-  private readonly gunLayer = document.createElement('canvas');
+  private readonly video: THREE.VideoTexture;
+  private readonly effects = new Sheet();
+  private readonly mark = new Sheet();
+  private readonly labels = new Sheet();
+  private readonly overlay: Overlay;
   private readonly hudPicture: HudPicture;
   private readonly measure: Measure;
+  private blank = true;
+  private markShown = '';
 
   constructor(
+    private readonly compositor: Compositor,
     private readonly hud: Hud,
-    private readonly overlay: Overlay,
     private readonly gun: GunView | null,
+    /** วาดหลอดเลือดและเอฟเฟกต์ของเฟรมนี้ลงผืนที่ให้ */
+    private readonly paint: (overlay: Overlay, now: number) => void,
     private readonly size: { width: number; height: number },
   ) {
-    Object.assign(this.canvas, size);
-    Object.assign(this.gunLayer, size);
-    this.ctx = this.canvas.getContext('2d', { alpha: false })!;
-    this.hudPicture = new HudPicture(hud.root, size);
+    compositor.resize(size.width, size.height);
     this.measure = new Measure(hud.root);
     this.measure.read();
-    gun?.mirror(this.gunLayer.getContext('2d'));
+    this.video = new THREE.VideoTexture(hud.video);
+    this.video.flipY = false;
+    this.overlay = new Overlay(this.effects.canvas, { like: hud.canvas, ratio: this.view.scale * CONFIG.clip.effectsShare });
+    this.mark.canvas.width = this.mark.canvas.height = Math.ceil(MARK_SIZE * this.view.scale);
+    this.hudPicture = new HudPicture(hud.root, this.labels.canvas, size);
+  }
+
+  /** รอให้การ์ดจอพร้อมก่อนเริ่มอัด */
+  warmUp(): Promise<void> {
+    return this.compositor.warmUp([this.hud.scene, this.gun?.shot].filter((shot) => !!shot));
   }
 
   end(): void {
-    this.gun?.mirror(null);
+    for (const texture of [this.video, this.effects.texture, this.mark.texture, this.labels.texture]) texture.dispose();
+    this.overlay.end();
     this.hudPicture.end();
     this.measure.end();
   }
 
-  /** ต้องเรียกในเฟรมเดียวกับที่วาดโดรน ภาพ WebGL จะหายไปหลังขึ้นจอ aim: 0-1 เล็งอยู่แค่ไหน */
+  /** หมุนจอระหว่างอัด ภาพจะย่ออยู่กลางคลิปแทนที่จะเบี้ยว */
+  private get view(): View {
+    const { size, measure } = this;
+    const [w, h] = [Math.max(1, measure.width), Math.max(1, measure.height)];
+    const scale = Math.min(size.width / w, size.height / h);
+    return { scale, x: (size.width - w * scale) / 2, y: (size.height - h * scale) / 2 };
+  }
+
+  /** aim: 0-1 เล็งอยู่แค่ไหน */
   draw(now: number, zoom: number, aim: number): void {
-    const { ctx, hud, size, measure } = this;
+    const { compositor, hud, measure, size, view } = this;
     const [w, h] = [measure.width, measure.height];
     if (w === 0 || h === 0) return;
-    // หมุนจอระหว่างอัด ภาพจะย่ออยู่กลางคลิปแทนที่จะเบี้ยว
-    const scale = Math.min(size.width / w, size.height / h);
-    const view = { scale, x: (size.width - w * scale) / 2, y: (size.height - h * scale) / 2 };
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, size.width, size.height);
-    ctx.setTransform(scale, 0, 0, scale, view.x, view.y);
-
     const { moments } = hud;
-    this.stage(w, h, zoom, jolt((now - moments.kick) / CONFIG.fx.recoilMs) * hud.kickPx);
-    if (aim > 0) this.vignette(w, h, aim);
-    const pain = (now - moments.hurt) / CONFIG.fx.hurtMs;
-    if (pain < 1) this.pain(w, h, 1 - pain ** 1.7);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this.gunLayer, view.x, view.y, w * scale, h * scale);
-    ctx.setTransform(scale, 0, 0, scale, view.x, view.y);
-    this.crosshair(w / 2, h / 2, now);
-    this.hudPicture.refresh(now, view);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this.hudPicture.canvas, 0, 0);
-  }
+    /** กรอบบนจอไปเป็นกรอบในคลิป */
+    const box = (x: number, y: number, width: number, height: number): Box => ({ x: view.x + x * view.scale, y: view.y + y * view.scale, width: width * view.scale, height: height * view.scale });
+    const screen = box(0, 0, w, h);
+    compositor.begin(screen);
 
-  /** กล้อง โดรน และเอฟเฟกต์ ล้นขอบจอเท่ากันทุกด้านเหมือน .stage */
-  private stage(w: number, h: number, zoom: number, kick: number): void {
-    const { ctx, hud, overlay } = this;
+    // กล้อง โดรน และเอฟเฟกต์ ล้นขอบจอเท่ากันทุกด้านเหมือน .stage
     const bleed = CONFIG.fx.stageBleed;
-    const frame = { width: w + bleed * 2, height: h + bleed * 2 };
-    ctx.save();
-    ctx.translate(-bleed, kick - bleed);
-    const { video, scene } = hud;
-    if (video.videoWidth > 0) {
-      const box = coverBox({ width: video.videoWidth, height: video.videoHeight }, frame, zoom);
-      ctx.drawImage(video, box.x, box.y, box.width, box.height);
+    const stage = { width: w + bleed * 2, height: h + bleed * 2 };
+    const kick = jolt((now - moments.kick) / CONFIG.fx.recoilMs) * hud.kickPx;
+    compositor.within(box(-bleed, kick - bleed, stage.width, stage.height));
+    const gone = hud.root.classList.contains('is-out');
+    const { videoWidth, videoHeight } = hud.video;
+    if (videoWidth > 0) {
+      this.video.needsUpdate = true;
+      const at = coverBox({ width: videoWidth, height: videoHeight }, stage, zoom);
+      compositor.video(this.video, { x: at.x / stage.width, y: at.y / stage.height, width: at.width / stage.width, height: at.height / stage.height }, gone);
     }
-    if (scene) ctx.drawImage(scene, 0, 0, frame.width, frame.height);
-    if (!overlay.blank) ctx.drawImage(hud.canvas, 0, 0, frame.width, frame.height);
-    if (hud.root.classList.contains('is-out')) {
-      ctx.globalCompositeOperation = 'saturation';
-      ctx.fillStyle = 'rgb(128 128 128 / 0.9)';
-      ctx.fillRect(0, 0, frame.width, frame.height);
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.fillStyle = 'rgb(0 0 0 / 0.3)';
-      ctx.fillRect(0, 0, frame.width, frame.height);
-    }
-    ctx.restore();
-  }
+    if (hud.scene) compositor.film(hud.scene);
+    this.paint(this.overlay, now);
+    if (!this.overlay.blank || !this.blank) this.effects.changed();
+    this.blank = this.overlay.blank;
+    if (!this.blank) compositor.ink(this.effects.texture, gone);
 
-  private vignette(w: number, h: number, aim: number): void {
-    const { ctx } = this;
-    const shade = ctx.createRadialGradient(w / 2, h / 2, h * 0.36, w / 2, h / 2, h * 0.64);
-    shade.addColorStop(0, 'rgb(10 12 14 / 0)');
-    shade.addColorStop(1, `rgb(10 12 14 / ${0.6 * aim})`);
-    ctx.fillStyle = shade;
-    ctx.fillRect(0, 0, w, h);
-  }
+    compositor.within(screen);
+    const pain = (now - moments.hurt) / CONFIG.fx.hurtMs;
+    compositor.shade({ width: w, height: h }, aim, pain < 1 ? 1 - pain ** 1.7 : 0);
+    if (this.gun) compositor.film(this.gun.shot);
 
-  private pain(w: number, h: number, strength: number): void {
-    const { ctx } = this;
-    ctx.save();
-    ctx.scale(w / 2, h / 2);
-    const shade = ctx.createRadialGradient(1, 1, 0, 1, 1, Math.SQRT2);
-    shade.addColorStop(0, `rgb(200 20 10 / ${0.35 * strength})`);
-    shade.addColorStop(1, `rgb(200 20 10 / ${0.9 * strength})`);
-    ctx.fillStyle = shade;
-    ctx.fillRect(0, 0, 2, 2);
-    ctx.restore();
+    this.crosshair(now, view.scale);
+    compositor.within(box((w - MARK_SIZE) / 2, (h - MARK_SIZE) / 2, MARK_SIZE, MARK_SIZE));
+    compositor.ink(this.mark.texture);
+    if (this.hudPicture.refresh(now, view)) this.labels.changed();
+    compositor.within({ x: 0, y: 0, ...size });
+    compositor.ink(this.labels.texture);
   }
 
   /** เป้าเล็ง ค่าเดียวกับ crosshair ใน ui/art.ts และ style.css */
-  private crosshair(x: number, y: number, now: number): void {
-    const { ctx } = this;
+  private crosshair(now: number, scale: number): void {
     const { moments, aimed } = this.hud;
+    const kick = jolt((now - moments.kick) / CONFIG.fx.recoilMs);
+    const age = Math.min(1, (now - moments.hit) / CONFIG.fx.hitMarkMs);
+    const key = [aimed, kick, age].join();
+    if (key === this.markShown) return;
+    this.markShown = key;
+    const { canvas } = this.mark;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
     const line = aimed ? HOT : '#fff';
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.scale(scale * 0.92, scale * 0.92);
     ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(0.92, 0.92);
     ctx.lineCap = 'round';
     const four = (path: Path2D, thick: number, thin: number, color: string, down = 0) => {
       for (let i = 0; i < 4; i++) {
@@ -148,7 +173,7 @@ export class Picture {
       }
     };
     ctx.save();
-    const swell = 1 + 0.35 * jolt((now - moments.kick) / CONFIG.fx.recoilMs);
+    const swell = 1 + 0.35 * kick;
     ctx.scale(swell, swell);
     four(BRACKET, 4.5, 1.8, line);
     four(ARM, 6.5, 3, line, aimed ? 8 : 0);
@@ -161,7 +186,6 @@ export class Picture {
     ctx.stroke();
     ctx.restore();
 
-    const age = (now - moments.hit) / CONFIG.fx.hitMarkMs;
     if (age < 1) {
       const grow = 1 + 0.3 * Math.max(0, 1 - age / 0.35);
       ctx.globalAlpha = Math.min(1, (1 - age) / 0.65);
@@ -170,5 +194,6 @@ export class Picture {
       four(HIT, 6.5, 3.5, moments.zone === 'head' ? HOT : '#fff');
     }
     ctx.restore();
+    this.mark.changed();
   }
 }

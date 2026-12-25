@@ -279,26 +279,31 @@ export class Game {
 
   // ---- วาด ----
 
-  private draw(now: number): void {
-    const { overlay, hud } = this;
+  /** ทุกอย่างที่ทับภาพกล้อง ตอนอัดคลิปเรียกซ้ำกับผืนของคลิป */
+  readonly paint = (overlay: Overlay, now: number): void => {
     overlay.resize();
     overlay.clear();
     this.booth.draw(now, overlay, this.debug);
-    if (this.debug) this.writeDebug(now);
-
     if (now < this.beamUntil) {
       const left = (this.beamUntil - now) / CONFIG.fx.beamMs;
-      const muzzle = hud.muzzle();
+      const muzzle = this.hud.muzzle();
       if (this.gun === 'laser') overlay.beam(muzzle, overlay.centre, left);
       else {
         overlay.muzzleLight(muzzle, left ** 2);
         overlay.tracer(muzzle, overlay.centre, 1 - left);
       }
     }
-    this.impacts = this.impacts.filter((impact) => !impact.done(now));
     for (const impact of this.impacts) overlay.impact(impact, now);
-    this.popups = this.popups.filter((p) => now - p.bornAt < CONFIG.fx.popupMs);
     for (const p of this.popups) overlay.popup(p, now);
+  };
+
+  private draw(now: number): void {
+    const { hud } = this;
+    this.impacts = this.impacts.filter((impact) => !impact.done(now));
+    this.popups = this.popups.filter((p) => now - p.bornAt < CONFIG.fx.popupMs);
+    this.booth.show?.(now);
+    this.paint(this.overlay, now);
+    if (this.debug) this.writeDebug(now);
 
     hud.update({
       ammo: this.weapon.ammo,

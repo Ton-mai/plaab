@@ -2,11 +2,32 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { quality } from '../quality';
 
+/** ฉากที่คลิปวาดซ้ำด้วยการ์ดจอชุดของตัวเอง props คือชิ้นที่มีโอกาสเห็นตอนเล่น */
+export interface Shot {
+  scene: THREE.Scene;
+  camera: THREE.Camera;
+  props: readonly THREE.Object3D[];
+}
+
 export interface Studio {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   /** เงาตามขั้นความสวยปัจจุบัน */
   fitShadow(): void;
+}
+
+export function dressRenderer(renderer: THREE.WebGLRenderer): void {
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.toneMappingExposure = 1;
+  renderer.domElement.setAttribute('aria-hidden', 'true');
+}
+
+/** แสงรอบตัวเป็นภาพที่การ์ดจอวาดเอง หายไปพร้อมการ์ดจอ ส่วนโมเดลกับลวดลาย three.js ส่งให้ใหม่เอง */
+export function surround(renderer: THREE.WebGLRenderer): THREE.Texture {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const { texture } = pmrem.fromScene(new RoomEnvironment(), 0.04);
+  pmrem.dispose();
+  return texture;
 }
 
 /**
@@ -17,21 +38,13 @@ export interface Studio {
  */
 export function createStudio(onRestore: () => void, { shadows = false } = {}): Studio {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  renderer.toneMapping = THREE.NeutralToneMapping;
-  renderer.toneMappingExposure = 1;
-  renderer.domElement.setAttribute('aria-hidden', 'true');
+  dressRenderer(renderer);
 
   const scene = new THREE.Scene();
-  // แสงรอบตัวเป็นภาพที่การ์ดจอวาดเอง หายไปพร้อมการ์ดจอ ส่วนโมเดลกับลวดลาย three.js ส่งให้ใหม่เอง
-  const surround = () => {
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
-  };
-  surround();
+  scene.environment = surround(renderer);
   scene.environmentIntensity = 0.62;
   renderer.domElement.addEventListener('webglcontextrestored', () => {
-    surround();
+    scene.environment = surround(renderer);
     onRestore();
   });
 

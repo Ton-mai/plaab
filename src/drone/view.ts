@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import type { Drone, Vec3 } from '../core/drones';
 import { quality } from '../quality';
-import { createStudio } from '../three/studio';
+import { createStudio, type Shot } from '../three/studio';
 import { Measure } from '../ui/measure';
 import { buildDrone, DRONE_COLORS, type DroneModel } from './model';
 
@@ -18,6 +18,8 @@ interface Burst {
 /** วาดโดรนลอยทับภาพกล้อง ใช้ context เดียวตลอดแอป */
 export class DroneView {
   readonly canvas: HTMLCanvasElement;
+  /** ให้คลิปที่กำลังอัดวาดซ้ำ */
+  readonly shot: Shot;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera = new THREE.PerspectiveCamera(50, 1, 0.1, 40);
@@ -60,6 +62,7 @@ export class DroneView {
     this.shards.visible = false;
     this.bursts = this.models.map(() => null);
     this.scene.add(this.shards);
+    this.shot = { scene: this.scene, camera: this.camera, props: [...this.models.map((m) => m.root), this.shards] };
   }
 
   /** คอมไพล์ shader ตอนหน้าโหลด โดรนลำแรกและเศษชุดแรกจะได้ไม่ทำให้จอกระตุก */

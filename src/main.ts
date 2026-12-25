@@ -258,7 +258,7 @@ async function openSession(
 
   const game = new Game(gunId, hud, overlay, booth, sound, pauseGame, () => camera.lower());
   booth.attach?.(game);
-  const recorder = new Recorder(hud, overlay, gun, sound, () => void keepClip('อัดครบเวลาแล้ว'));
+  const recorder = new Recorder(hud, gun, sound, game.paint, (reason) => void keepClip(reason));
   game.onDrawn = (now, zoom, aim) => recorder.frame(now, zoom, aim);
   onTap(hud.recordButton, () => void toggleRecording());
   session = { game, booth, camera, hud, recorder, leave, paused: false, menu: null, unlockZoom: lockZoom(hud.root) };
@@ -321,7 +321,7 @@ function pauseMenu(current: Session): HTMLDialogElement {
   const body = settingsList(applySettings);
   const status = document.createElement('p');
   status.className = 'device-status';
-  status.textContent = current.game.status(performance.now());
+  status.textContent = [current.game.status(performance.now()), current.recorder.status].filter(Boolean).join('\n');
   if (clips.count > 0) {
     const open = Object.assign(document.createElement('button'), { type: 'button', className: 'small-button', textContent: 'ดูคลิปที่อัดไว้' });
     open.addEventListener('click', () => clips.show(() => (open.hidden = clips.count === 0)));

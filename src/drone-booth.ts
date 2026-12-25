@@ -34,7 +34,7 @@ export class DroneBooth implements Booth {
     private readonly view: DroneView,
     private readonly gun: GunSpec,
   ) {
-    hud.mountScene(view.canvas);
+    hud.mountScene(view);
     this.showScore();
   }
 
@@ -95,10 +95,12 @@ export class DroneBooth implements Booth {
       : { text: 'โดนโดรน', tone: 'good', damage, sound: 'bodyHit', log };
   }
 
-  draw(now: number, overlay: Overlay, debug: boolean): void {
-    const focal = this.focal();
-    this.view.render(this.field.drones, this.rotation, focal, now);
+  show(now: number): void {
+    this.view.render(this.field.drones, this.rotation, this.focal(), now);
+  }
 
+  draw(_now: number, overlay: Overlay, debug: boolean): void {
+    const focal = this.focal();
     const aimed = this.field.find(forward(this.rotation))?.drone;
     const { hp: maxHp, halfWidth, halfHeight, coreRadius } = CONFIG.drones;
     for (const drone of this.field.drones) {

@@ -360,6 +360,9 @@ export class RoomBooth implements Booth {
       this.aid.draw(now, overlay, this.watcher.focalPx);
       this.drawThreats(now, overlay);
     }
+  }
+
+  show(now: number): void {
     const { players, rules } = this.room.state;
     const squad = players.map((p, i) => ({
       id: p.id, name: p.name, hp: p.hp, online: p.online, ally: this.ally(p),

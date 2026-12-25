@@ -10,23 +10,23 @@ const ACCENT = '#f04a0a';
 const WHITE = 'rgb(255 255 255 / 0.94)';
 /** ป้ายเปลี่ยนแล้วหลอดเลือดยังเลื่อนต่ออีกเท่านี้ */
 const SETTLE_MS = 900;
-const REPAINT_MS = 66;
+const REPAINT_MS = 100;
 
 /**
  * เบราว์เซอร์ไม่ให้เว็บถ่ายหน้าจอตัวเองบนมือถือ จึงวาดป้ายตามตำแหน่งและตัวหนังสือจริงบนจอ
  * วาดเก็บไว้และวาดใหม่เฉพาะตอนที่ป้ายเปลี่ยน
  */
 export class HudPicture {
-  readonly canvas = document.createElement('canvas');
-  private readonly ctx = this.canvas.getContext('2d')!;
+  private readonly ctx: CanvasRenderingContext2D;
   private readonly parts: Readonly<Record<Part, HTMLElement>>;
   private readonly watcher = new MutationObserver(() => (this.changed = true));
   private changed = true;
   private restlessUntil = 0;
   private paintedAt = -Infinity;
 
-  constructor(root: HTMLElement, size: { width: number; height: number }) {
-    Object.assign(this.canvas, size);
+  constructor(root: HTMLElement, private readonly canvas: HTMLCanvasElement, size: { width: number; height: number }) {
+    Object.assign(canvas, size);
+    this.ctx = canvas.getContext('2d', { willReadFrequently: true })!;
     this.parts = Object.fromEntries(PARTS.map((name) => [name, root.querySelector<HTMLElement>(`.${name}`)!])) as Record<Part, HTMLElement>;
     for (const el of Object.values(this.parts)) this.watcher.observe(el, { subtree: true, childList: true, characterData: true, attributes: true });
     this.watcher.observe(root, { attributes: true, attributeFilter: ['class'] });
@@ -36,10 +36,11 @@ export class HudPicture {
     this.watcher.disconnect();
   }
 
-  refresh(now: number, view: View): void {
+  /** คืน true ถ้าวาดใหม่ */
+  refresh(now: number, view: View): boolean {
     if (this.changed) this.restlessUntil = now + SETTLE_MS;
     this.changed = false;
-    if (this.paintedAt >= this.restlessUntil || now - this.paintedAt < REPAINT_MS) return;
+    if (this.paintedAt >= this.restlessUntil || now - this.paintedAt < REPAINT_MS) return false;
     this.paintedAt = now;
     const { ctx, parts } = this;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -52,6 +53,7 @@ export class HudPicture {
       this[name](el);
       ctx.restore();
     }
+    return true;
   }
 
   // ---- ป้ายแต่ละอัน ----

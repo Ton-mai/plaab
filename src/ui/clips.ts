@@ -23,7 +23,7 @@ export class Clips {
   show(onClose: () => void = () => {}): HTMLDialogElement | null {
     const clip = this.kept.at(-1);
     if (!clip || this.dialog?.isConnected) return null;
-    const { file, ms, poster } = clip;
+    const { file, ms, fps, poster } = clip;
     const url = URL.createObjectURL(file);
     let saved = false;
     let sure = false;
@@ -32,7 +32,7 @@ export class Clips {
     body.className = 'clip';
     body.innerHTML = `<video controls playsinline preload="metadata"></video>
       <div class="clip-side">
-        <p>ยาว <span>${minutes(ms)}</span> นาที ขนาด ${Math.max(1, Math.round(file.size / 1e6))} MB</p>
+        <p>ยาว <span>${minutes(ms)}</span> นาที ขนาด ${Math.max(1, Math.round(file.size / 1e6))} MB<br>${fps.toFixed(0)} ภาพต่อวินาที</p>
         <p class="small" role="status">ถามเพื่อนที่อยู่ในคลิปก่อนส่งต่อ</p>
         <button class="main-button" data-id="save" type="button">บันทึกลงเครื่อง</button>
         <button class="small-button" data-id="send" type="button">ส่งให้เพื่อน</button>

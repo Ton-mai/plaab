@@ -30,6 +30,9 @@ export interface Booth {
   hold?(now: number): string;
   /** ผู้เล่นเริ่มรีโหลด */
   reloaded?(): void;
+  /** ฉาก 3D และป้ายของโหมดนี้ ครั้งเดียวต่อเฟรม */
+  show?(now: number): void;
+  /** หลอดเลือดและลูกศรทับภาพ ตอนอัดคลิปเรียกซ้ำกับผืนของคลิป */
   draw(now: number, overlay: Overlay, debug: boolean): void;
   /** ข้อความค้างด้านบน ว่างคือไม่มี */
   notice(now: number): string;

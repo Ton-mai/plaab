@@ -143,7 +143,7 @@ export function buildLaser(): GunModel {
   kit.add(slab(outline([[-0.34, 0.5], [0.24, 0.5], [0.16, 0.63], [-0.34, 0.63]], 0.03), 0.37, 0.03), frame, sightX, 0);
   kit.addSides(() => new THREE.CylinderGeometry(0.05, 0.055, 0.05, 20).rotateX(Math.PI / 2), metal, sightX - 0.18, 0.575, 0.2);
   kit.add(new RoundedBoxGeometry(0.06, 0.02, 0.05, 2, 0.008), lit, sightX - 0.22, 0.635);
-  const lens = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
+  const lens = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
   const pane = new THREE.Mesh(new THREE.PlaneGeometry(0.29, 0.215).rotateY(Math.PI / 2), lens);
   pane.position.set(sightX, 0.757, 0);
   root.add(pane);

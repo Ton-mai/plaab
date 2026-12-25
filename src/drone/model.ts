@@ -39,7 +39,7 @@ export function buildDrone(colors: DroneColors, number: number): DroneModel {
   const glass = new THREE.MeshPhysicalMaterial({ color: '#07080a', roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 0.9 });
   const eye = new THREE.MeshBasicMaterial({ color: colors.eye });
   const halo = new THREE.MeshBasicMaterial({ color: colors.eye, vertexColors: true, transparent: true, depthWrite: false });
-  const blur = new THREE.MeshBasicMaterial({ color: '#8b9299', transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
+  const blur = new THREE.MeshBasicMaterial({ color: '#8b9299', transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
   const kit = new Kit();
 
   // ---- ตัว: เปลือกบนครอบท้องสีเข้ม มีร่องคั่น ----

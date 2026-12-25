@@ -111,7 +111,7 @@ export class MuzzleFlash implements Flash {
     this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ ...additive, map: glow, color: '#ff9a45' }));
     this.halo.scale.setScalar(size * 4.4);
     this.bursts = Array.from({ length: VARIANTS }, () => new THREE.Sprite(new THREE.SpriteMaterial({ ...additive, map: burst(lobes, reach) })));
-    const flame = new THREE.MeshBasicMaterial({ ...additive, map: jet(), side: THREE.DoubleSide });
+    const flame = new THREE.MeshBasicMaterial({ ...additive, map: jet(), side: THREE.DoubleSide, forceSinglePass: true });
     this.jets = [0, 1, 2].map((i) => {
       const plane = new THREE.PlaneGeometry(tongue * size, size * 0.95).translate((tongue * size) / 2 - 0.04, 0, 0);
       const mesh = new THREE.Mesh(plane, flame);

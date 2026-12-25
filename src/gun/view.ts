@@ -4,7 +4,7 @@ import { GUNS, type GunId } from '../core/guns';
 import { quality } from '../quality';
 import type { Skin } from '../settings';
 import { buildSet } from '../three/set';
-import { createStudio } from '../three/studio';
+import { createStudio, type Shot } from '../three/studio';
 import { Measure } from '../ui/measure';
 import { Casings } from './casings';
 import { buildLaser } from './laser';
@@ -63,6 +63,8 @@ function load(id: GunId): Loaded {
  */
 export class GunView {
   readonly canvas: HTMLCanvasElement;
+  /** ให้คลิปที่กำลังอัดวาดซ้ำ */
+  readonly shot: Shot;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly fitShadow: () => void;
@@ -96,9 +98,6 @@ export class GunView {
   /** ยิงแล้ว ยังไม่ได้ปล่อยควันของนัดนี้ */
   private smoking = false;
   private size = '';
-  /** คลิปที่กำลังอัดขอภาพปืนไปใส่ */
-  private copy: CanvasRenderingContext2D | null = null;
-  private copiedAt = 0;
 
   /** คืน null ถ้าเครื่องไม่มี WebGL เกมยังเล่นได้โดยไม่มีภาพปืน */
   static create(gun: GunId, skin: Skin): GunView | null {
@@ -120,6 +119,7 @@ export class GunView {
 
     this.scene.add(this.rig, this.set.room, this.set.podium, ...this.casings.meshes, ...this.smoke.sprites, this.glare);
     this.scene.fog = new THREE.Fog('#cfd5da', 1, 100);
+    this.shot = { scene: this.scene, camera: this.camera, props: [this.rig, ...this.casings.meshes, ...this.smoke.sprites] };
     this.setGun(gun);
 
     this.canvas.addEventListener('pointerdown', (e) => {
@@ -225,12 +225,6 @@ export class GunView {
     this.act(0, null);
   }
 
-  /** คัดลอกภาพปืนลงผืนนี้ทุกครั้งที่ปืนขยับ ส่ง null เพื่อเลิก */
-  mirror(to: CanvasRenderingContext2D | null): void {
-    this.copy = to;
-    this.wake();
-  }
-
   /** กระสุนที่เหลือจริง ระหว่างรีโหลดซองใหม่จะโผล่มาเต็มเอง */
   setCharge(ammo: number): void {
     if (ammo === this.charge) return;
@@ -322,12 +316,6 @@ export class GunView {
     this.resize();
     const moving = this.arrange(now);
     this.renderer.render(this.scene, this.camera);
-    // ภาพ WebGL หายไปหลังขึ้นจอ ต้องคัดลอกตอนนี้ และปืนไม่ได้วาดทุกเฟรม ภาพสุดท้ายก่อนนิ่งจึงห้ามข้าม
-    if (this.copy && (!moving || now - this.copiedAt >= 1000 / CONFIG.clip.fps - 5)) {
-      this.copiedAt = now;
-      this.copy.globalCompositeOperation = 'copy';
-      this.copy.drawImage(this.canvas, 0, 0, this.copy.canvas.width, this.copy.canvas.height);
-    }
     if (moving) this.raf = requestAnimationFrame(this.frame);
   };
 

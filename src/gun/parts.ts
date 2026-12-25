@@ -175,7 +175,8 @@ export function redDot(b: Builder, root: THREE.Object3D, x: number, y: number): 
   b.pin(x + 0.22, y + 0.08, 0.17, 0.035);
   const pane = new THREE.Mesh(
     new THREE.PlaneGeometry(0.38, 0.37).rotateY(Math.PI / 2),
-    new THREE.MeshPhysicalMaterial({ color: '#ff9b6b', transparent: true, opacity: 0.13, roughness: 0.02, metalness: 0.6, depthWrite: false, side: THREE.DoubleSide }),
+    // วาดสองด้านในรอบเดียว ค่าเดิมของ three.js วาดสองรอบและเตรียมวัสดุใหม่ทุกเฟรม
+    new THREE.MeshPhysicalMaterial({ color: '#ff9b6b', transparent: true, opacity: 0.13, roughness: 0.02, metalness: 0.6, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
   );
   pane.position.set(x + 0.22, y + 0.38, 0);
   root.add(pane);

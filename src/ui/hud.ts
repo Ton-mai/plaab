@@ -2,6 +2,7 @@ import { CONFIG } from '../config';
 import type { GunSpec } from '../core/guns';
 import type { ReloadCue } from '../gun/model';
 import type { GunView } from '../gun/view';
+import type { Shot } from '../three/studio';
 import { ammoRing, crosshair, ICONS, ringDash, rotateIcon } from './art';
 
 export interface HudState {
@@ -50,7 +51,7 @@ export class Hud {
   readonly pauseButton: HTMLButtonElement;
   readonly recordButton: HTMLButtonElement;
   /** ฉาก 3D ที่ลอยอยู่ในห้อง มีเฉพาะโหมดโดรน */
-  scene: HTMLCanvasElement | null = null;
+  scene: Shot | null = null;
   /** เวลาของจังหวะล่าสุด คลิปที่อัดใช้วาดให้ตรงกับบนจอ */
   readonly moments = { kick: -Infinity, hit: -Infinity, hurt: -Infinity, zone: 'body' as 'head' | 'body' };
   aimed: HudState['onTarget'] = null;
@@ -145,9 +146,9 @@ export class Hud {
   }
 
   /** ใส่ภาพ 3D ไว้เหนือวิดีโอ แต่ใต้หลอดเลือดและลำแสง */
-  mountScene(scene: HTMLCanvasElement): void {
-    this.canvas.before(scene);
-    this.scene = scene;
+  mountScene({ canvas, shot }: { canvas: HTMLCanvasElement; shot: Shot }): void {
+    this.canvas.before(canvas);
+    this.scene = shot;
   }
 
   /** เวลาที่อัดไปแล้ว ส่ง null เมื่อไม่ได้อัด */

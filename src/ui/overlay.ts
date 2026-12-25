@@ -54,10 +54,18 @@ export class Overlay {
   headroom = 40;
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
-    this.pen = canvas.getContext('2d')!;
-    this.measure = new Measure(canvas);
+  /** @param copy ผืนของคลิป ใช้พิกัดเดียวกับผืนบนจอ แต่ความละเอียดของตัวเอง */
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly copy: { like: HTMLElement; ratio: number } | null = null,
+  ) {
+    this.pen = canvas.getContext('2d', { willReadFrequently: copy !== null })!;
+    this.measure = new Measure(copy?.like ?? canvas);
     this.measure.read();
+  }
+
+  end(): void {
+    this.measure.end();
   }
 
   /** ไม่มีอะไรบนผืนนี้ */
@@ -73,7 +81,7 @@ export class Overlay {
   /** ปรับขนาดเมื่อจอหมุนหรือความละเอียดเปลี่ยน */
   resize(): void {
     const { width, height } = this.measure;
-    const { ratio } = quality;
+    const { ratio } = this.copy ?? quality;
     const [w, h] = [Math.round(width * ratio), Math.round(height * ratio)];
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
