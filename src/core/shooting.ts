@@ -37,7 +37,7 @@ export type MissReason =
 export type ShotResult =
   /** clear: เป้าทับกลางตัวชัด ๆ ไม่ใช่ขอบตัวหรือเฉียด */
   | { hit: true; targetId: number; zone: Zone; damage: number; clear: boolean }
-  | { hit: false; reason: MissReason; targetId?: number; zone?: Zone; distance?: number; ageMs?: number };
+  | { hit: false; reason: MissReason; targetId?: number; zone?: Zone; clear?: boolean; distance?: number; ageMs?: number };
 
 export interface ShotInput {
   aim: Point;
@@ -86,7 +86,8 @@ export function evaluateShot(input: ShotInput): ShotResult {
 
   const { t } = chosen;
   const zone: Zone = t.head && contains(t.head, aim) ? 'head' : 'body';
-  if (t.unsure) return { hit: false, reason: 'unsure', targetId: t.id, zone };
+  const clear = chosen.share >= CONFIG.hit.clearShare;
+  if (t.unsure) return { hit: false, reason: 'unsure', targetId: t.id, zone, clear };
   if (t.out) return { hit: false, reason: 'already-out', targetId: t.id };
-  return { hit: true, targetId: t.id, zone, damage: gun[zone], clear: chosen.share >= CONFIG.hit.clearShare };
+  return { hit: true, targetId: t.id, zone, damage: gun[zone], clear };
 }

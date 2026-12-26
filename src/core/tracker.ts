@@ -185,6 +185,7 @@ export class Tracker {
       const sound = Number.isFinite(turns[index]);
       const [hands, torso] = sound ? [posture.hands, posture.torso] : [null, null];
       const middle = head && { x: head.x + head.width / 2, y: head.y + head.height / 2 };
+      if (!track.hidden) this.follow(track, pose, box, at, gaze, lens);
       const { cut } = track;
       if (torso && !cut.top && !cut.bottom) {
         const ratio = Math.max(0.6, Math.min(1.6, torso / estimate(box, cut)));
@@ -202,6 +203,16 @@ export class Tracker {
       };
     }
     return studied;
+  }
+
+  /** เห็นท่าทางแปลว่าเขายังอยู่ เลื่อนกรอบไปหาอก ไม่ต้องรอรอบหาคน */
+  private follow(track: Track, pose: Pose, box: Rect, at: number, gaze: Gaze, lens: Lens): void {
+    if (at <= track.seenAt) return;
+    const { cut } = track;
+    const both = [11, 12].every((i) => pose[i]!.visibility >= CONFIG.hitbox.minVisibility);
+    const off = cut.left || cut.right || !both ? 0 : (chestX(pose) - (box.x + box.width / 2)) * this.cfg.follow;
+    track.trail = [...track.trail.filter((s) => at - s.at < this.cfg.trailMs && s.at < at), spotOf({ ...box, x: box.x + off }, at, gaze, lens)];
+    Object.assign(track, { seenAt: at, missed: 0, hits: track.hits + 1, origins: [{ trackId: track.id, weight: 1 }] });
   }
 
   /** คนนี้ยังเอามาเป็นเป้าได้ไหม */

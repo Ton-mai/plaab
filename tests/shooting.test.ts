@@ -66,7 +66,8 @@ describe('evaluateShot', () => {
   });
 
   it('เฉียดคนที่ยังไม่รู้ว่าเป็นใคร ยังคงไม่ลดเลือดใคร', () => {
-    expect(shoot(140, 100, [target({ unsure: true })])).toMatchObject({ hit: false, reason: 'unsure', zone: 'body' });
+    expect(shoot(140, 100, [target({ unsure: true })])).toMatchObject({ hit: false, reason: 'unsure', zone: 'body', clear: false });
+    expect(shoot(100, 100, [target({ unsure: true })])).toMatchObject({ hit: false, reason: 'unsure', zone: 'body', clear: true });
   });
 
   it('เป้าอยู่ริมตัวคนหน้าและกลางตัวคนหลัง: เลยขอบไปแล้วเป็นของคนหลัง และบอกว่าไม่ชัดเมื่อก้ำกึ่ง', () => {

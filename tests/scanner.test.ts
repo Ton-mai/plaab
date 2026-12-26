@@ -43,9 +43,14 @@ describe('Scanner', () => {
     const finds = cycle({ people: [person(960, 300, 2, 0)], onTarget: true });
     expect(finds.every(isFull)).toBe(true);
   });
-  it('เครื่องช้า: ไม่ส่องกลางจอ และดูท่าทางห่างขึ้น', () => {
+  it('เครื่องช้า: ไม่ส่องกลางจอ และดูท่าทางทุกคนพร้อมกัน', () => {
     expect(cycle({ slow: true }).every(isFull)).toBe(true);
-    expect(jobs(cycle({ slow: true, people: [person(960, 400, 0.6)] }))).toEqual(['find', 'find', 'pose', 'find', 'find', 'pose']);
+    const [left, right] = [person(700, 400, 0.6), person(1200, 400, 0.6, 50)];
+    const plans = cycle({ slow: true, people: [left, right] });
+    expect(jobs(plans)).toEqual(['find', 'pose', 'find', 'pose', 'find', 'pose']);
+    expect([left, right].every((p) => holds(plans[1]!.region, p.box))).toBe(true);
+    expect(holds(cycle({ people: [left, right] })[1]!.region, right.box)).toBe(false);
+    expect(new Set(jobs(cycle({ slow: true, people: [right] })))).toEqual(new Set(['find']));
   });
   it('ทุกรอบอยู่ในภาพที่มองเห็นตอนซูม', () => {
     for (const { region: r } of cycle({ zoom: 2, people: [person(500, 300, 0.5), person(900, 500, 1)] }, 12)) {

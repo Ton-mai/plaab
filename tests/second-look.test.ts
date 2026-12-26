@@ -3,7 +3,7 @@ import { CONFIG } from '../src/config';
 import type { ShotResult } from '../src/core/shooting';
 import { SecondLook, type PeopleWatcher } from '../src/people-watcher';
 
-const { secondLookMs, confirmMs } = CONFIG.hit;
+const { secondLookMs, secondLookSlowMs, confirmMs } = CONFIG.hit;
 const hit: ShotResult = { hit: true, targetId: 2, zone: 'body', damage: 19, clear: true };
 const faint: ShotResult = { ...hit, targetId: 3, clear: false };
 const miss: ShotResult = { hit: false, reason: 'no-people' };
@@ -31,12 +31,23 @@ describe('SecondLook', () => {
   });
 
   it('ไม่มีใครจริง ๆ บอกว่าพลาดครั้งเดียวเมื่อหมดเวลา', () => {
-    const { fire, run, settled } = late(() => miss);
+    const { fire, run, settled } = late(() => miss, () => true);
     fire(0);
     run(secondLookMs - 50);
     expect(settled).toEqual([]);
     run(2000);
     expect(settled).toEqual([{ firedAt: 0, result: miss, at: secondLookMs }]);
+  });
+
+  it('เครื่องช้า: ภาพตอนยิงยังตรวจไม่เสร็จ รอต่อ แต่ไม่รอตลอดไป', () => {
+    const slow = late((_, now) => (now >= 800 ? hit : miss), (_, now) => now >= 800);
+    slow.fire(0);
+    slow.run(1000);
+    expect(slow.settled).toEqual([{ firedAt: 0, result: hit, at: 800 }]);
+    const never = late(() => miss);
+    never.fire(0);
+    never.run(2000);
+    expect(never.settled).toEqual([{ firedAt: 0, result: miss, at: secondLookSlowMs }]);
   });
 
   it('ยิงรัวหลายนัด ตัดสินแยกกันตามทิศที่เล็งตอนยิงแต่ละนัด', () => {

@@ -129,6 +129,11 @@ export class PeopleWatcher {
     return this.tracker.tracks.filter((t) => this.tracker.live(t) && now - t.seenAt <= this.maxAge(now));
   }
 
+  /** ตรวจจับห่างกันเท่าไร */
+  get gapMs(): number {
+    return this.detectionGap;
+  }
+
   /** ตรวจภาพที่ถ่ายตั้งแต่ตอนนั้นเสร็จแล้วหรือยัง */
   checked(at: number): boolean {
     return this.latestAt >= at;
@@ -287,9 +292,10 @@ export class SecondLook {
   update(now: number): void {
     this.shots = this.shots.filter(({ at, settle }) => {
       const result = this.watcher.judge(at);
-      const { secondLookMs, confirmMs } = CONFIG.hit;
-      if (isMiss(result) && now - at < secondLookMs) return true;
-      if (isFaint(result) && now - at < confirmMs && !this.watcher.checked(at)) return true;
+      const { secondLookMs, secondLookSlowMs, confirmMs } = CONFIG.hit;
+      const checked = this.watcher.checked(at);
+      if (isMiss(result) && now - at < (checked ? secondLookMs : secondLookSlowMs)) return true;
+      if (isFaint(result) && now - at < confirmMs && !checked) return true;
       settle(result);
       return false;
     });

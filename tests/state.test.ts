@@ -222,6 +222,19 @@ describe('Tracker', () => {
       expect(t.tracks[0]!.look).toMatchObject({ turn: null, hands: null, torso: null });
       expect(t.tracks[0]!.look!.head).not.toBeNull();
     });
+    it('ดูท่าทางเสร็จก็รู้แล้วว่าเขาอยู่ตรงไหน ไม่ต้องรอรอบหาคน', () => {
+      const t = new Tracker();
+      find(t, [personBox(500)], 0);
+      t.study([standingPose(520)], [0], 100, looking(null));
+      const [track] = t.tracks;
+      expect(track!.seenAt).toBe(100);
+      const { box } = t.place(track!, 100, looking(null));
+      expect(box.x + box.width / 2).toBeCloseTo(500 + 20 * CONFIG.tracking.follow, 0);
+      // ผลที่มาช้ากว่ารอบหาคนไม่ดึงกรอบย้อนกลับ
+      find(t, [personBox(540)], 200);
+      t.study([standingPose(520)], [0], 150, looking(null));
+      expect(t.tracks[0]!.seenAt).toBe(200);
+    });
     it('หัวที่อ่านได้เลื่อนตามคนที่เดินไป', () => {
       const t = new Tracker();
       find(t, [personBox(500)], 0);

@@ -299,6 +299,9 @@ describe('จากภาพถึงชื่อคน', () => {
     }
     const id = tracker.tracks[0]!.id;
     expect(spotter.verdict(id, 1500).id).toBe(7);
+    // ลืมไปแล้วคือไม่มีข้อมูล ไม่ใช่คนนอก
+    expect(spotter.likely(id, 1500)).toBe(7);
+    expect(spotter.likely(id, 9000)).toBeUndefined();
     // ขวา 345 px ที่โฟกัส 985 คือ 19.3 องศา ทิศจึงเหลือราว 0.7
     const [seen] = spotter.report(20 * RAD, eye, null, 1500).sees;
     expect(seen!.bearing / RAD).toBeCloseTo(0.7, 0);
@@ -323,7 +326,9 @@ describe('จากภาพถึงชื่อคน', () => {
       spotter.see(tracker, eye, { centreX: 640, left: 0, right: 1280 }, t);
       spotter.study(tracker, tracker.study([standingPose()], [0], t, looking(null)), eye, t);
     }
-    expect(spotter.verdict(tracker.tracks[0]!.id, 1500).id).toBeNull();
+    const { id } = tracker.tracks[0]!;
+    expect(spotter.verdict(id, 1500).id).toBeNull();
+    expect(spotter.likely(id, 1500)).toBeUndefined();
     expect(spotter.report(null, { zero: 1, north: 0 }, null, 1500).sees).toEqual([]);
   });
 });
