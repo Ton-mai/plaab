@@ -158,6 +158,18 @@ describe('WaveGame', () => {
     expect(p.of('wave').filter((e) => e.boss).map((e) => e.wave)).toEqual([5, 10]);
   });
 
+  it('ลำที่ยังร่วงอยู่นับเป็นลำที่ใช้โมเดล รวมแล้วไม่เกินที่เตรียมไว้', () => {
+    const p = new Player();
+    let t = 0;
+    const reached = p.run(() => p.game.wave > 10, () => {
+      const out = p.game.field.drones.filter((d) => d.state !== 'waiting');
+      for (const kind of Object.keys(KINDS) as WaveKind[]) expect(out.filter((d) => d.spec.look === kind).length).toBeLessThanOrEqual(KINDS[kind].most);
+      // ยิงตกทีละลำ ลำใหม่จะเข้ามาแทนตอนที่ลำเก่ายังร่วงอยู่
+      if ((t += 16) % 480 === 0 && p.up[0]) p.hit(p.up[0]);
+    }, 900_000);
+    expect(reached).toBe(true);
+  });
+
   it('เกราะลดดาเมจตัว แต่ตาเข้าเต็ม', () => {
     const p = new Player();
     p.run(() => p.game.wave > 3, () => p.up.forEach((d) => p.hit(d)), 600_000);

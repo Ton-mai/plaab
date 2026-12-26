@@ -142,7 +142,6 @@ export class RoomFlow {
       const mine = result.players.find((p) => p.id === room.me)?.score;
       // ออกกันหมดก่อนเริ่มยิงไม่นับ
       const progress = result.winners && mine ? record((now) => addRound(now, mine, result.winners!.includes(room.me))) : null;
-      if (progress) this.tellLevel(room);
       this.timer = setTimeout(() => {
         this.timer = undefined;
         this.booth = null;
@@ -150,6 +149,8 @@ export class RoomFlow {
         if (progress) this.host.show(resultScreen(result, room.me, progress, () => this.showLobby(room)));
         else this.showLobby(room);
       }, CONFIG.room.resultMs);
+      // เครื่องเจ้าของห้องเรียก follow ซ้ำทันทีที่บอก ต้องตั้งเวลาไว้ก่อน ไม่อย่างนั้นรอบเดียวถูกนับไม่รู้จบ
+      if (progress) this.tellLevel(room);
     }
     this.lobby?.update();
   }

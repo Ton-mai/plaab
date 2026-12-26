@@ -197,7 +197,9 @@ export class WaveGame {
     if (this.phase !== 'fight' || this.gate > 0) return null;
     const up = this.field.drones.filter((d) => d.state === 'flying');
     if (up.length >= togetherIn(this.wave)) return null;
-    const next = this.queue.findIndex((kind) => up.filter((d) => d.spec.look === kind).length < KINDS[kind].most);
+    // ลำที่กำลังร่วงยังใช้โมเดลอยู่ ต้องนับด้วย
+    const out = this.field.drones.filter((d) => d.state !== 'waiting');
+    const next = this.queue.findIndex((kind) => out.filter((d) => d.spec.look === kind).length < KINDS[kind].most);
     if (next < 0) return null;
     this.gate = W.gateMs;
     return specOf(this.queue.splice(next, 1)[0]!, this.wave);

@@ -117,10 +117,9 @@ export class DroneView {
     this.camera.quaternion.copy(rotation);
     this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(this.measure.height / 2 / focalPx));
     this.camera.updateProjectionMatrix();
-    for (const drone of drones) {
-      if (drone.state === 'waiting') this.park(drone.slot);
-      else this.pose(this.modelFor(drone), drone, now, charge(drone.slot));
-    }
+    // คืนโมเดลให้ครบก่อน ลำใหม่จะได้หยิบตัวที่เพิ่งว่างได้
+    for (const drone of drones) if (drone.state === 'waiting') this.park(drone.slot);
+    for (const drone of drones) if (drone.state !== 'waiting') this.pose(this.modelFor(drone), drone, now, charge(drone.slot));
     this.moveShards(now);
     this.renderer.render(this.scene, this.camera);
   }
