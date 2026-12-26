@@ -99,8 +99,8 @@ export class Picture {
     return { scale, x: (size.width - w * scale) / 2, y: (size.height - h * scale) / 2 };
   }
 
-  /** aim: 0-1 เล็งอยู่แค่ไหน */
-  draw(now: number, zoom: number, aim: number): void {
+  /** aim: 0-1 เล็งอยู่แค่ไหน fresh: กล้องมีภาพใหม่ ไม่ใหม่ก็ไม่ต้องส่งภาพเดิมให้การ์ดจอซ้ำ */
+  draw(now: number, zoom: number, aim: number, fresh = true): void {
     const { compositor, hud, measure, size, view } = this;
     const [w, h] = [measure.width, measure.height];
     if (w === 0 || h === 0) return;
@@ -118,7 +118,7 @@ export class Picture {
     const gone = hud.root.classList.contains('is-out');
     const { videoWidth, videoHeight } = hud.video;
     if (videoWidth > 0) {
-      this.video.needsUpdate = true;
+      if (fresh) this.video.needsUpdate = true;
       const at = coverBox({ width: videoWidth, height: videoHeight }, stage, zoom);
       compositor.video(this.video, { x: at.x / stage.width, y: at.y / stage.height, width: at.width / stage.width, height: at.height / stage.height }, gone);
     }

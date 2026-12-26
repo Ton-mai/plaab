@@ -1,4 +1,54 @@
 /** ส่วนคำนวณของการอัดคลิป ไม่แตะเบราว์เซอร์ */
+import { CONFIG } from '../config';
+
+/** ภาพที่ลงคลิป: camera ภาพกล้องเปลี่ยน same ภาพกล้องเดิม ขยับแค่ปืนกับป้าย */
+export type ClipDraw = 'camera' | 'same';
+
+/**
+ * เมื่อไรควรเก็บภาพถัดไปลงคลิป เก็บตามกล้อง ภาพจากกล้องหนึ่งภาพลงคลิปหนึ่งครั้ง
+ * ถ้าเก็บตามนาฬิกาของตัวเอง สองจังหวะจะเลื่อนมาทับกันเป็นช่วง ๆ บางภาพลงซ้ำ บางภาพหาย เห็นเป็นกระตุกตอนหันกล้อง
+ */
+export class ClipPace {
+  private readonly step = 1000 / CONFIG.clip.fps;
+  private drawnAt = -Infinity;
+  /** ภาพกล้องภาพล่าสุดลงคลิปเมื่อไร */
+  private keptAt = -Infinity;
+  private dueAt = -Infinity;
+  private cameraAt = -Infinity;
+  /** กล้องส่งภาพห่างกันเท่าไรโดยเฉลี่ย ในที่มืดกล้องช้าลงเอง */
+  private cameraStep = this.step;
+  /** มีภาพจากกล้องที่ยังไม่ได้ลงคลิป */
+  private fresh = false;
+
+  /** กล้องมีภาพใหม่ */
+  camera(now: number): void {
+    const gap = now - this.cameraAt;
+    if (gap < CONFIG.clip.cameraLostMs) this.cameraStep += (gap - this.cameraStep) * 0.15;
+    this.cameraAt = now;
+    this.fresh = true;
+  }
+
+  /** ถามทุกครั้งที่จอวาด คืน null ถ้ายังไม่ต้องเก็บ */
+  next(now: number): ClipDraw | null {
+    const { step, cameraStep } = this;
+    // เบราว์เซอร์ไม่บอกจังหวะกล้อง หรือกล้องค้าง ใช้นาฬิกาแทน เผื่อไว้เล็กน้อย จอ 60 ภาพต่อวินาทีจะได้ลงทุกสองเฟรมพอดี
+    if (now - this.cameraAt >= CONFIG.clip.cameraLostMs) return now < this.dueAt - 5 ? null : this.drawn(now, 'camera');
+    // กล้องที่เร็วกว่าคลิปเก็บภาพเว้นภาพ
+    if (this.fresh) return now - this.keptAt < (cameraStep < step * 0.75 ? step - 5 : step * 0.6) ? null : this.drawn(now, 'camera');
+    // กล้องช้าแทรกตรงกลางให้ปืนยังลื่น แต่ไม่แทรกตอนภาพถัดไปของกล้องใกล้มา เพราะจะเบียดให้ภาพนั้นลงช้า
+    const phase = (now - this.cameraAt) / cameraStep;
+    if (now - this.drawnAt < (cameraStep > step * 1.35 ? cameraStep / 2 - 5 : cameraStep * 1.6) || (phase > 0.8 && phase < 1.5)) return null;
+    return this.drawn(now, 'same');
+  }
+
+  private drawn(now: number, what: ClipDraw): ClipDraw {
+    this.dueAt = Math.min(Math.max(now, this.dueAt + this.step), now + this.step);
+    this.drawnAt = now;
+    if (what === 'camera') this.keptAt = now;
+    this.fresh = false;
+    return what;
+  }
+}
 
 /** MP4 (H.264 + AAC) เปิดได้ทุกเครื่องและทุกแอปแชต ที่เหลือเผื่อเบราว์เซอร์ที่ทำ MP4 ไม่ได้ */
 const FORMATS = [

@@ -259,7 +259,7 @@ async function openSession(
   const game = new Game(gunId, hud, overlay, booth, sound, pauseGame, () => camera.lower());
   booth.attach?.(game);
   const recorder = new Recorder(hud, gun, sound, game.paint, (reason) => void keepClip(reason));
-  game.onDrawn = (now, zoom, aim) => recorder.frame(now, zoom, aim);
+  game.onScreen = (now, zoom, aim) => recorder.frame(now, zoom, aim);
   onTap(hud.recordButton, () => void toggleRecording());
   session = { game, booth, camera, hud, recorder, leave, paused: false, menu: null, unlockZoom: lockZoom(hud.root) };
   camera.onLost = () => cameraLost(retry, leave);

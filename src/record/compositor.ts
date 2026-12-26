@@ -80,6 +80,25 @@ export class Compositor {
   /** เตรียมวิธีวาดของฉากเหล่านี้ไว้ก่อน เกมจะได้ไม่ค้างตอนเริ่มอัด */
   async warmUp(shots: readonly Shot[]): Promise<void> {
     await Promise.all(shots.flatMap(({ scene, camera, props }) => this.lit(scene, () => props.map((prop) => this.renderer.compileAsync(prop, camera, scene)))));
+    for (const shot of shots) this.rehearse(shot);
+  }
+
+  /** วาดทุกชิ้นหนึ่งรอบก่อนเริ่มเก็บภาพ รวมของที่ยังซ่อนอยู่ เช่น ไฟแลบ ควัน และปลอกกระสุน ไม่อย่างนั้นคลิปสะดุดตอนยิงนัดแรก */
+  private rehearse(shot: Shot): void {
+    const changed: { thing: THREE.Object3D; visible: boolean; frustumCulled: boolean }[] = [];
+    for (const prop of shot.props) {
+      prop.traverse((thing) => {
+        // จำนวนไฟเปลี่ยน ทุกวัสดุต้องเตรียมใหม่
+        if (thing instanceof THREE.Light) return;
+        changed.push({ thing, visible: thing.visible, frustumCulled: thing.frustumCulled });
+        Object.assign(thing, { visible: true, frustumCulled: false });
+      });
+    }
+    try {
+      this.film(shot);
+    } finally {
+      for (const { thing, ...before } of changed) Object.assign(thing, before);
+    }
   }
 
   resize(width: number, height: number): void {

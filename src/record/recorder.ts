@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { clipName, clipSize, minutes, pickFormat } from '../core/clip';
+import { ClipPace, clipName, clipSize, minutes, pickFormat } from '../core/clip';
 import type { Sound, SoundTap } from '../fx/audio';
 import type { GunView } from '../gun/view';
 import { quality } from '../quality';
@@ -26,8 +26,9 @@ interface Take {
   /** เวลาที่ใช้วาดคลิปต่อภาพโดยเฉลี่ย */
   costMs: number;
   drawnAt: number;
-  /** ภาพถัดไปควรลงเมื่อไร */
-  dueAt: number;
+  pace: ClipPace;
+  /** เลิกฟังจังหวะกล้อง */
+  unwatch(): void;
   /** เริ่มอัดได้ตั้งแต่เวลานี้ การ์ดจอยังไม่พร้อมคือ Infinity */
   readyAt: number;
   aim: { zoom: number; aim: number };
@@ -38,6 +39,18 @@ interface Take {
 const REHEARSAL_MS = 250;
 /** ระบบเสียงยังหลับอยู่ (เพิ่งรับสาย สลับแอป หรือเครื่องหนัก) รอให้ตื่นได้อีกเท่านี้ */
 const SOUND_PATIENCE_MS = 1000;
+
+/** บอกทุกครั้งที่กล้องมีภาพใหม่ คืนฟังก์ชันเลิกบอก */
+function watchFrames(video: HTMLVideoElement, tell: () => void): () => void {
+  // เบราว์เซอร์เก่าไม่มี
+  if (!('requestVideoFrameCallback' in video)) return () => {};
+  const again = () => {
+    tell();
+    id = video.requestVideoFrameCallback(again);
+  };
+  let id = video.requestVideoFrameCallback(again);
+  return () => video.cancelVideoFrameCallback(id);
+}
 
 /** อัดภาพในเกมพร้อมป้ายและเสียงเกม เก็บไว้ในเครื่องเท่านั้น เริ่มอัดเมื่อผู้เล่นกดเอง ไม่ใช้ไมค์ */
 export class Recorder {
@@ -72,7 +85,9 @@ export class Recorder {
       picture = new Picture(compositor, this.hud, this.gun, this.paint, size);
       const stream = new MediaStream([...compositor.canvas.captureStream().getVideoTracks(), ...(audio?.stream.getAudioTracks() ?? [])]);
       const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: videoBits, audioBitsPerSecond: soundBits });
-      const take: Take = { recorder, picture, chunks: [], ms: 0, frames: 0, costMs: 0, drawnAt: 0, dueAt: 0, readyAt: Infinity, aim: { zoom: 1, aim: 0 }, audio };
+      const pace = new ClipPace();
+      const unwatch = watchFrames(this.hud.video, () => pace.camera(performance.now()));
+      const take: Take = { recorder, picture, chunks: [], ms: 0, frames: 0, costMs: 0, drawnAt: 0, pace, unwatch, readyAt: Infinity, aim: { zoom: 1, aim: 0 }, audio };
       recorder.addEventListener('dataavailable', ({ data }) => data.size > 0 && take.chunks.push(data));
       // เครื่องหยุดอัดเอง เช่น หน่วยความจำไม่พอ เก็บส่วนที่ได้ไว้
       for (const type of ['error', 'stop']) recorder.addEventListener(type, () => this.take === take && this.onCut('การอัดหยุดกลางคัน'));
@@ -89,18 +104,17 @@ export class Recorder {
     }
   }
 
-  /** เรียกท้ายเฟรมของเกม หลังวาดทุกอย่างแล้ว */
+  /** เรียกทุกครั้งที่จอวาด แม้เกมจะข้ามเฟรมนั้น จอ 120 ภาพต่อวินาทีจะได้เก็บภาพกล้องตรงเวลา */
   frame(now: number, zoom: number, aim: number): void {
     const { take } = this;
     if (!take || take.recorder.state === 'paused' || take.readyAt === Infinity) return;
-    // เผื่อไว้เล็กน้อย จอ 60 ภาพต่อวินาทีจะได้ลงทุกสองเฟรมพอดี จอที่ช้ากว่านั้นนัดภาพถัดไปตามเวลาจริง คลิปจะได้ไม่ช้าลงเป็นเท่าตัว
-    if (now < take.dueAt - 5) return;
-    take.dueAt = Math.max(now, take.dueAt + 1000 / CONFIG.clip.fps);
+    const what = take.pace.next(now);
+    if (!what) return;
     const gap = now - take.drawnAt;
     take.drawnAt = now;
     take.aim = { zoom, aim };
     try {
-      take.picture.draw(now, zoom, aim);
+      take.picture.draw(now, zoom, aim, what === 'camera');
       take.costMs += (performance.now() - now - take.costMs) * 0.1;
     } catch (error) {
       console.warn('วาดคลิปไม่ได้', error);
@@ -149,6 +163,7 @@ export class Recorder {
     this.take = null;
     this.hud.setRecording(null);
     const { recorder, picture, chunks, audio, aim } = take;
+    take.unwatch();
     const poster = this.poster(picture, aim);
     if (recorder.state !== 'inactive') {
       await new Promise<void>((done) => {

@@ -41,8 +41,8 @@ export class Game {
   private readonly governor = new Governor();
   private tip = { text: '', until: 0 };
   private lastShot = 'ยังไม่ได้ยิง';
-  /** เรียกท้ายทุกเฟรมหลังวาดเสร็จ aim: 0-1 เล็งอยู่แค่ไหน */
-  onDrawn: ((now: number, zoom: number, aim: number) => void) | null = null;
+  /** เรียกทุกครั้งที่จอวาด หลังเกมวาดเสร็จหรือข้ามเฟรมนั้น aim: 0-1 เล็งอยู่แค่ไหน */
+  onScreen: ((now: number, zoom: number, aim: number) => void) | null = null;
 
   constructor(
     private readonly gun: GunId,
@@ -150,7 +150,7 @@ export class Game {
   private readonly frame = (stamp: number): void => {
     if (!this.running) return;
     this.raf = requestAnimationFrame(this.frame);
-    if (stamp - this.lastStamp < CONFIG.pacing.minFrameMs) return;
+    if (stamp - this.lastStamp < CONFIG.pacing.minFrameMs) return this.tellScreen(performance.now());
     this.lastStamp = stamp;
     // ใช้ performance.now() แทนค่าที่ rAF ส่งมา เพื่อเทียบกับเวลาในตัวตรวจจับและปุ่มยิงได้ตรง
     const now = performance.now();
@@ -328,7 +328,11 @@ export class Game {
       onTarget: this.booth.aimedAt(now),
     });
     hud.setNotice(now < this.tip.until ? this.tip.text : this.booth.notice(now));
-    this.onDrawn?.(now, this.zoom, (this.zoom - 1) / (this.spec.zoom - 1));
+    this.tellScreen(now);
+  }
+
+  private tellScreen(now: number): void {
+    this.onScreen?.(now, this.zoom, (this.zoom - 1) / (this.spec.zoom - 1));
   }
 
   /** สรุปสั้น ๆ ในหน้าพัก ผู้เล่นแคปจอมาถามได้ */
