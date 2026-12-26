@@ -1,13 +1,16 @@
 import type { Booth, ShotOutcome } from './booth';
 import { CONFIG } from './config';
 import { GUNS, type GunId, type GunSpec } from './core/guns';
+import type { EffectId } from './core/looks';
 import { Governor } from './core/governor';
 import { Weapon } from './core/weapon';
 import type { Sound } from './fx/audio';
+import { EFFECT_LOOKS } from './fx/effects';
 import { vibrate } from './fx/haptics';
 import { quality } from './quality';
 import type { Hud } from './ui/hud';
 import { Impact, type ImpactKind } from './ui/impact';
+import { Trail } from './ui/trail';
 import { COLORS, type Overlay, type Popup } from './ui/overlay';
 
 const SAVER_TIP = 'จอช้า ลองปิดโหมดประหยัดแบต';
@@ -29,7 +32,9 @@ export class Game {
   private streak = { total: 0, hits: 0, at: -Infinity };
   /** นัดที่ขึ้นกากบาทไปแล้วแต่ยังไม่รู้ดาเมจ */
   private felt: number[] = [];
-  private beamUntil = 0;
+  private flashUntil = 0;
+  /** ทางกระสุนที่ยังค้างบนจอ */
+  private trails: Trail[] = [];
   /** จุดที่กระสุนลง ลูกซองมีหลายจุด */
   private impacts: Impact[] = [];
   private debug = false;
@@ -50,6 +55,7 @@ export class Game {
     private readonly overlay: Overlay,
     private readonly booth: Booth,
     private readonly sound: Sound,
+    private readonly effect: EffectId,
     private readonly onPause: () => void,
     /** ลดภาพแล้วจอยังกระตุก เรียกซ้ำได้ถ้ายังไม่หาย */
     private readonly onSlow: () => void = () => {},
@@ -229,7 +235,9 @@ export class Game {
     const outcome = this.booth.shoot(now);
     this.lastShot = outcome.log;
     this.sound.fire(this.gun);
-    this.beamUntil = now + CONFIG.fx.beamMs;
+    this.flashUntil = now + CONFIG.fx.beamMs;
+    // ปืนรัวไม่ต้องวาดร่องรอยเก่าทุกเส้น
+    this.trails = [...this.trails.slice(-2), new Trail(this.effect, this.gun === 'laser', now, quality.detail)];
     this.land(this.gun === 'laser' ? 'laser' : (zone ?? 'wall'), now);
     this.hud.recoil();
     if (outcome.felt) {
@@ -249,7 +257,7 @@ export class Game {
     for (let i = 0; i < pellets; i++) {
       const [angle, far] = [Math.random() * Math.PI * 2, wide * Math.sqrt(Math.random())];
       const at = { x: centre.x + Math.cos(angle) * far, y: centre.y + Math.sin(angle) * far };
-      this.impacts.push(new Impact(at, kind, now + CONFIG.fx.beamMs * 0.5, scale * (pellets > 1 ? 0.6 : 1), quality.detail));
+      this.impacts.push(new Impact(at, kind, now + CONFIG.fx.beamMs * 0.5, scale * (pellets > 1 ? 0.6 : 1), this.effect, quality.detail));
     }
   }
 
@@ -260,6 +268,7 @@ export class Game {
     if (sound) this.sound[sound]();
     if (!damage) return;
     const now = performance.now();
+    if (sound === 'knockOut' || sound === 'droneDown') this.impacts.push(new Impact(this.overlay.centre, 'down', now, Math.sqrt(this.zoom), this.effect, quality.detail));
     this.felt = this.felt.filter((at) => now - at < CONFIG.fx.feltMs);
     if (this.felt.shift() === undefined) {
       vibrate('hit');
@@ -316,14 +325,11 @@ export class Game {
     overlay.resize();
     overlay.clear();
     this.booth.draw(now, overlay, this.debug);
-    if (now < this.beamUntil) {
-      const left = (this.beamUntil - now) / CONFIG.fx.beamMs;
+    if (this.trails.length > 0) {
       const muzzle = this.hud.muzzle();
-      if (this.gun === 'laser') overlay.beam(muzzle, overlay.centre, left);
-      else {
-        overlay.muzzleLight(muzzle, left ** 2);
-        overlay.tracer(muzzle, overlay.centre, 1 - left);
-      }
+      const left = (this.flashUntil - now) / CONFIG.fx.beamMs;
+      if (left > 0 && this.gun !== 'laser') overlay.muzzleLight(muzzle, left ** 2, EFFECT_LOOKS[this.effect].light);
+      for (const trail of this.trails) overlay.trail(trail, muzzle, now);
     }
     for (const impact of this.impacts) overlay.impact(impact, now);
     for (const p of this.popups) overlay.popup(p, now);
@@ -333,6 +339,7 @@ export class Game {
   private draw(now: number): void {
     const { hud } = this;
     this.impacts = this.impacts.filter((impact) => !impact.done(now));
+    this.trails = this.trails.filter((trail) => !trail.done(now));
     this.popups = this.popups.filter((p) => now - p.bornAt < CONFIG.fx.popupMs);
     this.booth.show?.(now);
     this.paint(this.overlay, now);

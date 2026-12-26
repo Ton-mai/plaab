@@ -4,9 +4,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GUNS } from '../core/guns';
 import { canvasTexture, glowTexture, gripTexture, Kit, outline, slab, slanted, turned, V } from '../three/kit';
 import { WORDMARK } from '../ui/art';
-import type { Flash } from './flash';
+import { EFFECT_LOOKS } from '../fx/effects';
+import { colorOf, Crest, type Flash } from './flash';
 import type { GunModel, ReloadMotion } from './model';
-import { gloveHand, gripHand, polish } from './parts';
+import { finish } from './finish';
+import { gloveHand, gripHand } from './parts';
 
 /** ถอดแบตเก่า ใส่ก้อนใหม่ แล้วรั้งคันชาร์จข้างซ้าย */
 const RELOAD: ReloadMotion = {
@@ -219,10 +221,22 @@ export function buildLaser(): GunModel {
   root.add(spark);
   const flashOuter = halo(2.8, V(0, 0), 0.95, spark);
   const flashCore = halo(1.3, V(0, 0), 1, spark);
+  const crest = new Crest(2);
+  spark.add(crest.sprite);
+  /** สีไฟตามสีปืน ถ้าเลือกเอฟเฟกต์อื่นใช้สีของเอฟเฟกต์ */
+  let [glow, tinted]: [string, string | null] = ['#ffffff', null];
   const flash: Flash = {
     group: spark,
     size: 0.8,
-    ignite: () => (flashCore.material.rotation = Math.random() * Math.PI),
+    ignite() {
+      flashCore.material.rotation = Math.random() * Math.PI;
+      crest.ignite();
+    },
+    dress(effect) {
+      tinted = effect === 'spark' ? null : colorOf(EFFECT_LOOKS[effect].outer);
+      flashOuter.material.color.set(tinted ?? glow);
+      crest.dress(effect);
+    },
     warm: (on) => void (spark.visible = on),
     burn(age, small = 1) {
       spark.visible = age >= 0 && age < 1;
@@ -231,6 +245,7 @@ export function buildLaser(): GunModel {
       spark.scale.setScalar(small * (0.7 + heat * 0.5));
       flashOuter.material.opacity = 0.95 * heat;
       flashCore.material.opacity = heat;
+      crest.burn(age, small);
       return heat;
     },
   };
@@ -248,13 +263,14 @@ export function buildLaser(): GunModel {
     locksOpen: false,
     reload: RELOAD,
     setSkin(c) {
-      shell.color.set(c.shell);
-      polish(shell, c, 0.38);
+      finish(shell, c, { roughness: 0.38, clearcoat: 0.6 });
       frame.color.set(c.frame);
       lit.color.set(c.glow);
       lens.color.set(c.glow);
       print.color.set(c.print);
-      for (const s of [tip, flashOuter]) s.material.color.set(c.glow);
+      glow = c.glow;
+      tip.material.color.set(glow);
+      flashOuter.material.color.set(tinted ?? glow);
     },
     setCharge(charge, magazine) {
       const shown = Math.ceil((charge / magazine) * count);

@@ -1,8 +1,8 @@
 import { CONFIG } from '../config';
-import { levelOf, rankOf, share, skinLevel, type Career } from '../core/career';
-import { settings, SKINS, type Skin } from '../settings';
+import { levelOf, rankOf, share, type Career } from '../core/career';
+import { lookLevel, lookName, REWARDS } from '../core/looks';
 import { ICONS } from './art';
-import { gunPicture } from './gun-strip';
+import { lookPicture } from './look-picture';
 import { insignia, number, xpBar } from './rank';
 import { on, screen } from './screens';
 
@@ -10,7 +10,9 @@ import { on, screen } from './screens';
 export function careerScreen(career: Career, onBack: () => void): HTMLElement {
   const { level, rank, into, need } = levelOf(career.xp);
   const { rounds, wins, kills, outs, shots, hits, heads, damage, runs, bestScore, bestWave, drones } = career;
-  const skins = Object.keys(CONFIG.career.skins) as Skin[];
+  // ของที่จะได้ต่อไป ได้ครบแล้วโชว์ชิ้นท้าย ๆ
+  const ahead = REWARDS.filter((look) => lookLevel(look) > level).slice(0, 4);
+  const shown = ahead.length === 4 ? ahead : REWARDS.slice(-4);
   const next = CONFIG.career.ranks.find(([from]) => from > level);
   const stat = (label: string, value: string, note = '') => `<div><dt>${label}</dt><dd>${value}${note ? `<small>${note}</small>` : ''}</dd></div>`;
   const group = (title: string, stats: string[]) => `<section><h2>${title}</h2><dl>${stats.join('')}</dl></section>`;
@@ -26,8 +28,8 @@ export function careerScreen(career: Career, onBack: () => void): HTMLElement {
          <p class="rank"><strong>${rank}</strong><span>เลเวล ${level}</span></p>
          <div class="rank-xp">${xpBar(into / need, into / need)}
            <p><b>${level === CONFIG.career.maxLevel ? 'เลเวลสูงสุดแล้ว' : `อีก ${number(need - into)} XP ถึงเลเวล ${level + 1}`}</b>${next ? `<span>เลเวล ${next[0]} ได้ยศ${rankOf(next[0])}</span>` : ''}</p></div>
-         <ul class="unlocks">${skins
-           .map((skin) => `<li class="${level >= skinLevel(skin) ? 'got' : ''}"><img src="${gunPicture(settings.gun, skin)}" alt="" /><b>${SKINS[skin]}</b><span>${level >= skinLevel(skin) ? 'ได้แล้ว' : `เลเวล ${skinLevel(skin)}`}</span></li>`)
+         <ul class="unlocks">${shown
+           .map((look) => `<li class="${look.kind}${level >= lookLevel(look) ? ' got' : ''}"><img src="${lookPicture(look)}" alt="" /><b>${lookName(look)}</b><span>${level >= lookLevel(look) ? 'ได้แล้ว' : `เลเวล ${lookLevel(look)}`}</span></li>`)
            .join('')}</ul>
        </section>
        <div class="panel records">

@@ -1,5 +1,5 @@
 import { GUN_IDS, GUNS, type GunId } from '../core/guns';
-import type { Skin } from '../settings';
+import type { Skin } from '../core/looks';
 
 /** ภาพนิ่งของปืน ถ่ายจากโมเดลเดียวกับในเกม (tools/gun-photos.html) */
 export const gunPicture = (id: GunId, skin: Skin) => `${import.meta.env.BASE_URL}guns/${id}-${skin}.webp`;

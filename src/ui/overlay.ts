@@ -1,10 +1,13 @@
 import { CONFIG } from '../config';
 import type { Point, Rect } from '../core/geometry';
 import { BONES, type Pose } from '../core/pose';
+import type { EffectId } from '../core/looks';
 import type { SkillId } from '../core/skills';
+import { EFFECT_LOOKS } from '../fx/effects';
 import { quality } from '../quality';
-import { Impact } from './impact';
+import { Impact, IMPACT_KINDS } from './impact';
 import { Measure } from './measure';
+import { Trail } from './trail';
 
 export const COLORS = {
   ink: '#15181b',
@@ -96,16 +99,15 @@ export class Overlay {
   }
 
   /** วาดเอฟเฟกต์ตอนยิงทุกแบบหนึ่งครั้งใต้หน้าโหลด การ์ดจอเตรียมวิธีวาดไว้ก่อน นัดแรกจะได้ไม่สะดุด */
-  async rehearse(): Promise<void> {
+  async rehearse(effect: EffectId): Promise<void> {
     const frame = () => new Promise((done) => requestAnimationFrame(done));
     this.resize();
     const { centre } = this;
     const from = { x: centre.x * 1.4, y: centre.y * 1.6 };
     const now = performance.now();
-    for (const kind of ['body', 'head', 'wall', 'laser'] as const) for (const age of [0.08, 0.3, 0.6]) this.impact(new Impact(centre, kind, now - age * CONFIG.fx.impactMs, 1), now);
-    this.muzzleLight(from, 1);
-    this.tracer(from, centre, 0.4);
-    this.beam(from, centre, 1);
+    for (const kind of IMPACT_KINDS) for (const age of [0.08, 0.3, 0.6]) this.impact(new Impact(centre, kind, now - age * CONFIG.fx.impactMs, 1, effect), now);
+    this.muzzleLight(from, 1, EFFECT_LOOKS[effect].light);
+    for (const beam of [false, true]) for (const ms of [20, 60]) this.trail(new Trail(effect, beam, now - ms), from, now);
     this.label('-19', centre.x, centre.y, 'left', 34);
     // เฟรมแรกส่งคำสั่งวาด เฟรมถัดไปแปลว่าวาดเสร็จแล้ว
     await frame();
@@ -387,59 +389,18 @@ export class Overlay {
     ctx.stroke(path);
   }
 
-  beam(from: Point, to: Point, strength: number): void {
-    const { ctx } = this;
-    ctx.lineCap = 'round';
-    for (const [color, width, alpha] of [
-      [COLORS.accent, 16, 0.35],
-      [COLORS.accent, 7, 0.9],
-      [COLORS.white, 2.5, 1],
-    ] as const) {
-      ctx.globalAlpha = alpha * strength;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.beginPath();
-      ctx.moveTo(from.x, from.y);
-      ctx.lineTo(to.x, to.y);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  /** กระสุนส่องแสงพุ่งจากปากกระบอกเข้าเป้า ใกล้หนา ไกลเรียว progress 0-1 */
-  tracer(from: Point, to: Point, progress: number): void {
-    const { ctx } = this;
-    const [tail, head] = [clamp(progress * 1.7 - 0.45, 0, 1), clamp(progress * 1.7, 0, 1)];
-    if (tail >= 1) return;
-    const along = (k: number) => ({ x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k });
-    const [a, b] = [along(tail), along(head)];
-    const length = Math.hypot(to.x - from.x, to.y - from.y) || 1;
-    const [nx, ny] = [-(to.y - from.y) / length, (to.x - from.x) / length];
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    for (const [near, tint, alpha] of [[5.5, '255 110 30', 0.4], [1.9, '255 238 205', 0.95]] as const) {
-      const [wa, wb] = [near * (1 - tail * 0.85), near * (1 - head * 0.85)];
-      const g = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
-      g.addColorStop(0, `rgb(${tint} / 0)`);
-      g.addColorStop(1, `rgb(${tint} / ${alpha})`);
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(a.x + nx * wa, a.y + ny * wa);
-      ctx.lineTo(b.x + nx * wb, b.y + ny * wb);
-      ctx.lineTo(b.x - nx * wb, b.y - ny * wb);
-      ctx.lineTo(a.x - nx * wa, a.y - ny * wa);
-      ctx.fill();
-    }
-    ctx.restore();
+  /** ทางกระสุนจากปากกระบอก ในเกมเป้าอยู่กลางจอเสมอ */
+  trail(trail: Trail, muzzle: Point, now: number, to = this.centre): void {
+    trail.draw(this.ctx, muzzle, to, now);
   }
 
   /** แสงไฟแลบส่องภาพรอบปากกระบอก วงเล็กและจาง เพราะไฟกะพริบถี่เต็มจอเป็นอันตรายกับบางคน */
-  muzzleLight(at: Point, strength: number): void {
+  muzzleLight(at: Point, strength: number, tint: string): void {
     if (this.reducedMotion.matches) return;
     const { ctx } = this;
     const radius = this.height * 0.4;
     const g = ctx.createRadialGradient(at.x, at.y, 0, at.x, at.y, radius);
-    for (const [at, alpha] of [[0, 0.4], [0.25, 0.23], [0.5, 0.1], [0.75, 0.025], [1, 0]] as const) g.addColorStop(at, `rgb(255 184 104 / ${alpha * strength})`);
+    for (const [at, alpha] of [[0, 0.4], [0.25, 0.23], [0.5, 0.1], [0.75, 0.025], [1, 0]] as const) g.addColorStop(at, `rgb(${tint} / ${alpha * strength})`);
     ctx.fillStyle = g;
     ctx.fillRect(at.x - radius, at.y - radius, radius * 2, radius * 2);
   }

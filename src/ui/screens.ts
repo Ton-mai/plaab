@@ -1,12 +1,12 @@
-import { levelOf, skinLevel, type Career } from '../core/career';
+import type { Career } from '../core/career';
 import { GUNS } from '../core/guns';
-import { SKIN_COLORS } from '../gun/skins';
 import type { GunView } from '../gun/view';
 import { installOffer, watchInstallOffer } from '../pwa/install';
-import { CAMERA_NAMES, cameraChoices, saveSettings, settings, SKINS, type Skin } from '../settings';
+import { CAMERA_NAMES, cameraChoices, saveSettings, settings } from '../settings';
 import type { CameraProblem } from '../vision/camera';
 import { ICONS, logo, TICKS } from './art';
 import { gunStrip } from './gun-strip';
+import { lockerButton } from './locker';
 import { type ModePicture, modePictures } from './pictures';
 import { levelChip, number } from './rank';
 
@@ -69,13 +69,10 @@ export interface HomeActions {
   help: () => void;
   install: () => void;
   career: () => void;
+  locker: () => void;
 }
 
 export function homeScreen(gun: GunView | null, career: Career, actions: HomeActions): HTMLElement {
-  const skins = Object.keys(SKINS) as Skin[];
-  const { level } = levelOf(career.xp);
-  /** ยังใช้ไม่ได้ ต้องถึงเลเวลนี้ */
-  const locked = (skin: Skin) => (skinLevel(skin) > level ? skinLevel(skin) : 0);
   const el = screen(
     'home',
     `<div class="gun-stand"></div>
@@ -90,14 +87,7 @@ export function homeScreen(gun: GunView | null, career: Career, actions: HomeAct
      </header>
      <section class="gun-info" aria-live="polite"><h1></h1><dl class="stats"></dl></section>
      <footer class="bottombar">
-       <fieldset class="skins"><legend>สีปืน</legend>
-         ${skins
-           .map(
-             (id) => `<label style="--shell:${SKIN_COLORS[id].shell};--frame:${SKIN_COLORS[id].frame};--glow:${SKIN_COLORS[id].glow}">
-               <input type="radio" name="skin" value="${id}" aria-label="${SKINS[id]}${locked(id) ? ` ปลดล็อกที่เลเวล ${locked(id)}` : ''}"${locked(id) ? ' disabled' : ''} /><i></i>${locked(id) ? `<b>${locked(id)}</b>` : ''}</label>`,
-           )
-           .join('')}
-       </fieldset>
+       ${lockerButton()}
        <button class="main-button big" data-id="play" type="button">เล่น</button>
      </footer>`,
   );
@@ -117,18 +107,10 @@ export function homeScreen(gun: GunView | null, career: Career, actions: HomeAct
   });
   button(el, 'play').before(strip.el);
   showInfo();
-  for (const input of el.querySelectorAll<HTMLInputElement>('input[name=skin]')) {
-    input.checked = input.value === settings.skin;
-    input.addEventListener('change', () => {
-      const skin = input.value as Skin;
-      saveSettings({ skin });
-      gun?.setSkin(skin);
-      strip.setSkin(skin);
-    });
-  }
   on(el, 'play', actions.play);
   on(el, 'settings', actions.settings);
   on(el, 'career', actions.career);
+  on(el, 'locker', actions.locker);
   on(el, 'help', actions.help);
   on(el, 'install', actions.install);
   const showInstall = () => {
@@ -253,11 +235,14 @@ export const HELP_HTML = `<p><b>เล่นกับคนที่ยินย
   <li>กระสุนหมดแล้วกดรีโหลด</li>
   <li>ปุ่มวงกลมส้มใต้ปุ่มพักคืออัดคลิป ได้ภาพ ป้ายบนจอ และเสียงเกม ไม่อัดเสียงพูด กดอีกครั้งเพื่อหยุดแล้วบันทึก</li>
   <li>ห้องเพื่อน: คนหนึ่งสร้างห้อง ที่เหลือใส่รหัส 4 ตัว เล่นได้ 2-4 คน</li>
-  <li>เจ้าของห้องเลือกกติกา: จับเวลา 3 หรือ 5 นาที ใครเก็บได้มากสุดชนะ หรือชีวิตเดียว ออกแล้วออกเลย เล่นเดี่ยวหรือเป็นทีมก็ได้</li>
+  <li>เจ้าของห้องเลือกกติกา: จับเวลา 3 หรือ 5 นาที หรือชีวิตเดียว เล่นเดี่ยวหรือเป็นทีมก็ได้ โหมดไต่ปืนเก็บได้แล้วเปลี่ยนกระบอก โหมดล่าค่าหัวเก็บคนนำได้แต้มเพิ่ม</li>
+  <li>เลือกสกิลในห้องรอคนละหนึ่งอย่าง ยิงโดนหรือโดนยิงแล้วเกจเพิ่ม เต็มแล้วกดปุ่มสกิล</li>
   <li>ตอนนับถอยหลังในห้อง ให้หันกล้องหากัน เกมจะหาทิศของทุกเครื่องเองแล้วรู้ว่ายิงโดนใคร ถือเครื่องไว้หน้าอกจะแม่นที่สุด</li>
   <li>โดนยิงแล้วมีแถบส้มขึ้นรอบเป้า บอกว่ายิงมาจากทางไหน</li>
   <li>เลือดเหลือไม่ถึงครึ่ง จะมีกล่องยาลอยอยู่ทางซ้ายหรือขวา หันตามลูกศรแล้วยิงเพื่อเติมเลือด</li>
-  <li>ยิงโดรน: หมุนเครื่องตามลูกศร ยิงที่ตาแรงกว่ายิงตัว</li></ol>`;
+  <li>ยิงโดรน: หมุนเครื่องตามลูกศร ยิงที่ตาแรงกว่ายิงตัว</li>
+  <li>โดรนบุก: ลำที่มีวงแหวนหุบเข้าหากำลังจะยิงเรา ยิงมันให้โดนก่อนวงหุบสนิทจะขัดได้</li>
+  <li>ทุกเกมได้ XP ขึ้นเลเวลแล้วปลดล็อกสกินกับเอฟเฟกต์ เลือกใส่ที่ปุ่มแต่งปืน</li></ol>`;
 
 export const HOME_SCREEN_HTML = `<p>iPhone ซ่อนแถบ Safari ให้เฉพาะเว็บที่เปิดจากหน้าจอโฮม</p>
 <ol class="help">

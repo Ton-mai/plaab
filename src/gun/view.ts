@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { GUNS, type GunId } from '../core/guns';
 import { quality } from '../quality';
-import type { Skin } from '../settings';
+import type { EffectId, Skin } from '../core/looks';
+import { EFFECT_LOOKS } from '../fx/effects';
 import { buildSet } from '../three/set';
 import { createStudio, type Shot } from '../three/studio';
 import { Measure } from '../ui/measure';
 import { Casings } from './casings';
 import { buildLaser } from './laser';
+import { colorOf } from './flash';
 import type { GunModel, ReloadCue } from './model';
 import { cueTimes, repeat, sample } from './motion';
 import { buildPistol } from './pistol';
@@ -18,8 +20,8 @@ import { buildSmg } from './smg';
 import { Smoke } from './smoke';
 import { buildSniper } from './sniper';
 
-/** showcase: โชว์ด้านข้าง ลากหมุนได้  hand: ถือในมือตอนเล่น  splash: หน้าเปิดเกม หลบให้โลโก้ */
-export type GunPose = 'showcase' | 'hand' | 'splash';
+/** showcase: โชว์ด้านข้าง ลากหมุนได้  locker: เหมือนกันแต่หลบให้แผ่นเลือกและยิงให้ดูได้  hand: ถือในมือตอนเล่น  splash: หน้าเปิดเกม หลบให้โลโก้ */
+export type GunPose = 'showcase' | 'locker' | 'hand' | 'splash';
 
 const BUILDERS: Readonly<Record<GunId, () => GunModel>> = {
   pistol: buildPistol, smg: buildSmg, rifle: buildRifle, shotgun: buildShotgun, sniper: buildSniper, laser: buildLaser,
@@ -103,16 +105,16 @@ export class GunView {
   private size = '';
 
   /** คืน null ถ้าเครื่องไม่มี WebGL เกมยังเล่นได้โดยไม่มีภาพปืน */
-  static create(gun: GunId, skin: Skin): GunView | null {
+  static create(gun: GunId, skin: Skin, effect: EffectId): GunView | null {
     try {
-      return new GunView(gun, skin);
+      return new GunView(gun, skin, effect);
     } catch (error) {
       console.warn('แสดงปืนไม่ได้', error);
       return null;
     }
   }
 
-  private constructor(gun: GunId, private skin: Skin) {
+  private constructor(gun: GunId, private skin: Skin, private effect: EffectId) {
     const studio = createStudio(() => this.restored(), { shadows: true });
     this.renderer = studio.renderer;
     this.scene = studio.scene;
@@ -126,7 +128,7 @@ export class GunView {
     this.setGun(gun);
 
     this.canvas.addEventListener('pointerdown', (e) => {
-      if (this.pose !== 'showcase') return;
+      if (this.pose !== 'showcase' && this.pose !== 'locker') return;
       this.dragX = e.clientX;
       this.canvas.setPointerCapture(e.pointerId);
     });
@@ -150,6 +152,7 @@ export class GunView {
     this.canvas.className = `gun gun-${pose}`;
     this.reloading = null;
     this.charge = GUNS[this.gun.id].magazine;
+    this.smoking = false;
     this.casingDue = Infinity;
     this.casings.clear();
     this.smoke.clear();
@@ -160,6 +163,12 @@ export class GunView {
     // เตรียมวัสดุของไฟแลบและปลอกกระสุนไว้ก่อน นัดแรกจะได้ไม่สะดุด
     if (pose === 'hand') this.warmUp();
     this.wake();
+    // หน้าใหม่อาจยังไม่ได้ใส่ลงเว็บตอนนี้ ขนาดจะเป็นศูนย์และภาพจะค้างที่ท่าเดิม
+    requestAnimationFrame(() => {
+      if (!this.canvas.isConnected) return;
+      this.measure.read();
+      this.wake();
+    });
   }
 
   /** วาดไฟ ควัน และปลอกหนึ่งครั้งในที่ที่มองไม่เห็น การ์ดจอจะได้มีทั้งวัสดุและภาพพร้อมก่อนนัดแรก */
@@ -210,6 +219,7 @@ export class GunView {
     this.casingDue = Infinity;
     this.raisedAt = performance.now();
     this.gun.model.setSkin(SKIN_COLORS[this.skin]);
+    this.setEffect(this.effect);
     this.casings.use(this.gun.model.port);
     this.dress();
     this.wake();
@@ -230,6 +240,15 @@ export class GunView {
   setSkin(skin: Skin): void {
     this.skin = skin;
     this.gun.model.setSkin(SKIN_COLORS[skin]);
+    this.wake();
+  }
+
+  setEffect(effect: EffectId): void {
+    this.effect = effect;
+    const { light, smoke } = EFFECT_LOOKS[effect];
+    this.gun.model.flash.dress(effect);
+    this.glare.color.set(colorOf(light));
+    for (const { material } of this.smoke.sprites) material.color.set(colorOf(smoke));
     this.wake();
   }
 
@@ -325,7 +344,7 @@ export class GunView {
   private readonly frame = (stamp: number): void => {
     this.raf = 0;
     if (!this.canvas.isConnected) return;
-    const idle = this.pose !== 'hand' && this.dragX === null && Math.abs(this.yaw) < 0.01;
+    const idle = this.pose !== 'hand' && stamp - this.firedAt > 1000 && this.dragX === null && Math.abs(this.yaw) < 0.01;
     if (stamp - this.lastStamp < (idle ? CONFIG.pacing.showcaseFrameMs : CONFIG.pacing.minFrameMs)) {
       this.raf = requestAnimationFrame(this.frame);
       return;
@@ -351,10 +370,12 @@ export class GunView {
     this.camera.updateProjectionMatrix();
   }
 
-  /** จอตั้งหน้าเลือกปืน: ชื่อปืนกับปุ่มสูงคงที่จากขอบล่าง จอยิ่งเตี้ยยิ่งต้องเลื่อนภาพขึ้นให้ปืนกับแท่นพ้นตัวหนังสือ */
+  /** จอตั้ง: ชื่อปืน ปุ่ม และแผ่นเลือกอยู่ข้างล่าง เลื่อนภาพขึ้นให้ปืนกับแท่นพ้น */
   private lift(): void {
     const { width: w, height: h } = this.measure;
-    const up = this.pose === 'showcase' && w <= h * 1.2 ? Math.round(Math.max(0, 470 - h / 2)) : 0;
+    // ชื่อปืนกับปุ่มสูงคงที่จากขอบล่าง จอยิ่งเตี้ยยิ่งต้องเลื่อนมาก
+    const raise = this.pose === 'showcase' ? Math.max(0, 470 - h / 2) : this.pose === 'locker' ? h * 0.2 : 0;
+    const up = w <= h * 1.2 ? Math.round(raise) : 0;
     if (h === 0 || up === (this.camera.view?.offsetY ?? 0)) return;
     this.camera.setViewOffset(w, h, 0, up, w, h);
   }
@@ -382,13 +403,27 @@ export class GunView {
     model.root.rotation.set(0, 0, 0);
     model.root.scale.setScalar(1);
     this.set.podium.rotation.y = rig.rotation.y;
+    const locker = this.pose === 'locker';
+    if (locker) {
+      const sinceShot = now - this.firedAt;
+      const push = still ? 0 : GUNS[this.gun.id].kick * Math.max(0, 1 - sinceShot / 260) ** 2 * Math.min(1, sinceShot / 25);
+      rig.position.x -= 0.16 * push;
+      rig.rotation.z += 0.035 * push;
+      this.act(sinceShot, null);
+      rig.updateWorldMatrix(true, true);
+      this.blast(now, 1, 0.4);
+      this.smoke.update(now);
+    }
     // ถอยกล้องให้เห็นทั้งกระบอกไม่ว่าจอจะกว้างหรือแคบ แล้วเลื่อนให้พ้นตัวหนังสือ
     const { aspect, fov } = this.camera;
     const half = Math.tan(THREE.MathUtils.degToRad(fov / 2));
     const wide = aspect > 1.2;
-    const share = wide ? (splash ? 0.56 : 0.7) : 0.96;
+    const share = wide ? (splash ? 0.56 : locker ? 0.45 : 0.7) : locker ? 0.8 : 0.96;
     const distance = Math.max(2.15 / half, (splash ? 4 : 3.65) / (half * aspect * share));
-    this.camera.position.set(wide ? -(1 - share) * half * aspect * distance : 0, wide ? (splash ? 0.12 : -0.4) : splash ? -1.6 : -0.9, distance);
+    // หน้าแต่งปืนชิดซ้าย หน้าอื่นชิดขวา
+    const side = locker ? 0.93 : -1;
+    const height = wide ? (splash ? 0.12 : locker ? 0.1 : -0.4) : splash ? -1.6 : -0.9;
+    this.camera.position.set(wide || locker ? side * (1 - share) * half * aspect * distance : 0, height, distance);
     this.camera.rotation.set(-0.045, 0, 0);
     Object.assign(this.scene.fog!, { near: distance + 1, far: distance + 15 });
   }
@@ -396,7 +431,7 @@ export class GunView {
   /** ถือในมือ: เล็ง ถีบ รีโหลด และคัดปลอก */
   private hold(now: number): boolean {
     const { model, id, cycleMs } = this.gun;
-    const { root, flash, hip, aimed } = model;
+    const { root, hip, aimed } = model;
     this.camera.rotation.set(0, 0, 0);
     this.camera.position.set(0, 0, 0);
     Object.assign(this.scene.fog!, { near: 50, far: 100 });
@@ -443,16 +478,8 @@ export class GunView {
       root.rotateY(0.02 * push * this.sway);
       root.rotateX(0.035 * push * this.sway);
     }
-    const heat = flash.burn(sinceShot / CONFIG.fx.flashMs, mix(1, 0.55));
-    this.glare.intensity = heat * (0.5 + flash.size) * 26;
-    if (heat > 0 || this.smoking) model.muzzle.getWorldPosition(this.glare.position);
-    if (this.smoking) {
-      this.smoking = false;
-      const forward = new THREE.Vector3(1, 0, 0).transformDirection(root.matrixWorld);
-      // ตอนเล็งควันบางลง ไม่บังเป้า
-      const puffs = GUNS[id].auto ? 1 : Math.ceil(3 * quality.detail);
-      for (let i = 0; i < puffs; i++) this.smoke.puff(this.glare.position, forward, (0.35 + flash.size * 0.6) * mix(1, 0.5) * (0.8 + Math.random() * 0.5), mix(0.5, 0.22), now + i * 25);
-    }
+    // ตอนเล็งไฟเล็กลงและควันบางลง ไม่บังเป้า
+    const heat = this.blast(now, mix(1, 0.55), mix(0.5, 0.22));
 
     if (now >= this.casingDue) {
       this.casingDue = Infinity;
@@ -462,6 +489,22 @@ export class GunView {
     const flying = this.casings.update(now);
     const drifting = this.smoke.update(now);
     return t < 1 || raise < 1 || heat > 0 || flying || drifting || sinceShot < cycleMs || this.reloading !== null || this.aim !== goal;
+  }
+
+  /** ไฟและควันปากกระบอก คืนความสว่าง */
+  private blast(now: number, small: number, thick: number): number {
+    const { model, id } = this.gun;
+    const { flash, muzzle, root } = model;
+    const heat = flash.burn((now - this.firedAt) / EFFECT_LOOKS[this.effect].flashMs, small);
+    this.glare.intensity = heat * (0.5 + flash.size) * 26;
+    if (heat > 0 || this.smoking) muzzle.getWorldPosition(this.glare.position);
+    if (this.smoking) {
+      this.smoking = false;
+      const forward = new THREE.Vector3(1, 0, 0).transformDirection(root.matrixWorld);
+      const puffs = GUNS[id].auto ? 1 : Math.ceil(3 * quality.detail);
+      for (let i = 0; i < puffs; i++) this.smoke.puff(this.glare.position, forward, (0.35 + flash.size * 0.6) * small * (0.8 + Math.random() * 0.5), thick, now + i * 25);
+    }
+    return heat;
   }
 
   /** ขยับชิ้นส่วนตามเวลาหลังยิงและความคืบหน้าการรีโหลด คืนระยะเอียงของทั้งกระบอก */

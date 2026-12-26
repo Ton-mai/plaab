@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { canvasTexture, gripTexture, Kit, outline, pebble, slab as fineSlab, turned, V, type XY } from '../three/kit';
 import { WORDMARK } from '../ui/art';
+import { finish } from './finish';
 import type { Hand } from './model';
 import type { SkinColors } from './skins';
 
@@ -52,19 +53,13 @@ export function createMaterials() {
 export type Materials = ReturnType<typeof createMaterials>;
 
 export function paint(m: Materials, colors: SkinColors): void {
+  finish(m.shell, colors, { roughness: 0.58, clearcoat: 0.12 });
   // ผิวด้านรับแสงกว้างกว่าผิวเงา สีขาวจึงต้องหรี่ลง และสีดำต้องสว่างขึ้น ให้เห็นรอยต่อ
-  const { r, g, b } = m.shell.color.set(colors.shell);
-  m.shell.color.multiplyScalar(1.5 - 0.9 * Math.max(r, g, b) ** 0.5);
+  const { r, g, b } = m.shell.color;
+  m.shell.color.multiplyScalar(colors.pattern ? 0.8 : 1.5 - 0.9 * Math.max(r, g, b) ** 0.5);
   m.frame.color.set(colors.frame);
   m.lit.color.set(colors.glow);
   m.print.color.set(colors.print);
-  polish(m.shell, colors, 0.58);
-}
-
-/** สีโลหะสะท้อนห้องมากกว่า สีอื่นเป็นพลาสติกด้านตามเดิม */
-export function polish(shell: THREE.MeshPhysicalMaterial, { metal }: SkinColors, roughness: number): void {
-  shell.metalness = metal ? 0.8 : 0;
-  shell.roughness = metal ? 0.34 : roughness;
 }
 
 /** ชุดก่อสร้างของปืนหนึ่งกระบอก ชิ้นที่ใช้ซ้ำทุกแบบอยู่ที่นี่ */

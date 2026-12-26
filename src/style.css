@@ -244,7 +244,8 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 }
 .gun-stand { position: absolute; inset: 0; }
 .gun { display: block; width: 100%; height: 100%; }
-.gun-showcase { cursor: grab; touch-action: pan-y; }
+.gun-showcase,
+.gun-locker { cursor: grab; touch-action: pan-y; }
 .gun-hand,
 .gun-splash { pointer-events: none; }
 .gun-info { position: relative; align-self: center; justify-self: start; display: grid; gap: 2px; margin-block: 4px; pointer-events: none; }
@@ -297,38 +298,77 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 .topbar .logo { height: 50px; }
 .topbar nav { display: flex; gap: 10px; }
 .bottombar { grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px 16px; }
-.bottombar .skins { grid-column: 1 / -1; justify-self: end; }
-.skins { display: flex; justify-content: space-between; border: 0; padding: 0; min-width: 0; }
-.skins legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.skins label { position: relative; flex: 0 1 50px; width: 50px; height: 44px; padding: 6px 2px; cursor: pointer; }
-.skins input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
-.skins i {
-  --cut: 8px;
-  display: block;
-  height: 100%;
+.locker-button {
+  --cut: 9px;
+  grid-column: 1 / -1;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 5px 18px 5px 8px;
+  text-align: left;
   clip-path: var(--chamfer);
-  background: linear-gradient(107deg, var(--shell) 56%, var(--frame) 56.5% 80%, var(--glow) 80.5%) center / calc(100% - 4px) calc(100% - 4px) no-repeat, #8b949c;
+  background: linear-gradient(var(--accent), var(--accent)) 100% 0 / 18px 3px no-repeat, linear-gradient(#fff, #e6eaed);
 }
-.skins input:checked + i { background-color: var(--ink); }
-.skins label:has(:checked)::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: 0; height: 4px; background: var(--accent); }
-.skins input:focus-visible + i { background-color: var(--accent); }
-/* สีที่ยังไม่ปลดล็อก บอกเลเวลที่ต้องถึง */
-.skins input:disabled { cursor: default; }
-.skins input:disabled + i { opacity: 0.55; }
-.skins label > b {
-  --cut: 5px;
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  min-width: 24px;
-  padding: 0 7px 0 6px;
-  font-size: 0.78rem;
-  line-height: 1.4;
-  text-align: center;
+.locker-button i { --cut: 7px; width: 56px; height: 36px; clip-path: var(--chamfer); }
+.locker-button span { display: grid; font-weight: 700; line-height: 1.25; }
+.locker-button small { font-size: 0.82rem; font-weight: 500; color: var(--sub); white-space: nowrap; }
+
+/* ---- แต่งปืน ---- */
+
+.screen-locker { height: 100%; min-height: 310px; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(290px, 41%); gap: 8px 0; overflow: hidden; }
+.screen-locker .modes-head { grid-area: 1 / 1; z-index: 2; pointer-events: none; }
+.screen-locker .modes-head button { pointer-events: auto; }
+.locker-fx { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; pointer-events: none; }
+.locker-note {
+  --cut: 8px;
+  grid-area: 2 / 1;
+  z-index: 2;
+  align-self: end;
+  justify-self: start;
+  padding: 5px 18px;
+  font-weight: 600;
   color: #fff;
   background: var(--ink);
   clip-path: var(--chamfer);
+  pointer-events: none;
 }
+.locker-note:empty { visibility: hidden; }
+.locker { grid-area: 1 / 2 / 3 / 3; z-index: 2; align-self: center; display: grid; gap: 14px; max-height: 100%; padding: 16px 20px 18px; overflow-y: auto; }
+.locker fieldset { min-width: 0; padding: 0; border: 0; }
+.locker legend { padding: 0 0 6px; font-weight: 600; color: var(--sub); }
+.locker legend b { margin-left: 6px; font-weight: 700; color: var(--ink); }
+.locker fieldset > div { display: grid; gap: 6px; }
+.skin-grid > div { grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); }
+.effect-grid > div { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.locker label { position: relative; display: block; padding: 3px; }
+.locker input { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.locker i { --cut: 9px; display: block; height: 40px; clip-path: var(--chamfer); }
+.effect-grid i { height: 56px; background: radial-gradient(circle at 50% 46%, #343a41, var(--ink) 75%); }
+.effect-grid img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* กรอบของชิ้นที่เลือก: ตัดมุมเท่ากันแต่ใหญ่กว่า วางไว้ข้างหลัง */
+.locker label::before { --cut: 10px; content: ''; position: absolute; inset: 0; z-index: -1; clip-path: var(--chamfer); }
+.locker label:has(:checked)::before { background: var(--accent); }
+.locker label:has(:focus-visible)::before { background: var(--ink); }
+.locker em {
+  --cut: 5px;
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px 0 7px;
+  font-size: 0.78rem;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 1.45;
+  color: #fff;
+  background: var(--ink);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+}
+.locker em .icon { width: 11px; height: 11px; stroke-width: 3; }
 
 /* ---- เลเวลและสถิติ ---- */
 
@@ -405,6 +445,9 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 .unlocks span { font-size: 0.8rem; color: var(--sub); white-space: nowrap; }
 .unlocks .got { background: linear-gradient(var(--accent), var(--accent)) 0 100% / 100% 3px no-repeat, #fff; }
 .unlocks .got img { opacity: 1; }
+:is(.unlocks .effect img, .progress img.effect) { background: var(--ink); object-fit: cover; }
+.unlocks .effect img { width: 60px; }
+.progress img.effect { width: 44px; }
 .records { display: grid; align-content: space-between; gap: 10px; }
 .records section + section { padding-top: 10px; border-top: 1px solid var(--line); }
 .records h2 { font-size: 1rem; font-weight: 600; line-height: 1.4; color: var(--sub); }
@@ -596,7 +639,7 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 }
 .seat.empty .icon { width: 34px; height: 34px; }
 .lobby-foot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
-.lobby-rules { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px 8px; }
+.lobby-rules { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 /* ตัวเลือกติดกันเป็นแถบเดียว */
 .segments { --cut: 10px; display: flex; gap: 2px; min-width: 0; padding: 0; border: 0; clip-path: var(--chamfer); background: #aeb6bd; }
 .segments legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -1071,7 +1114,9 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   .topbar nav { flex: none; }
   .gun-info { align-self: end; }
   .bottombar { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .bottombar .skins { justify-self: stretch; }
+  .locker-button { justify-self: start; }
+  .screen-locker { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .locker { grid-area: 3 / 1; max-height: 56vh; }
   .guns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .loadout { grid-template-columns: minmax(0, 1fr); }
   .career { grid-template-columns: minmax(0, 1fr); }
@@ -1141,6 +1186,16 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   .entry-ways > * { padding-block: 8px; gap: 8px; }
   .entry { gap: 8px; }
 }
+/* สี่คนกับแถบเลเวลต้องอยู่ในจอเดียว บรรทัดว่าเก็บใครไปย้ายไปต่อท้ายชื่อ */
+@media (orientation: landscape) and (max-height: 430px) {
+  .screen-results { gap: 8px; }
+  .screen-results .panel { padding-block: 8px 10px; }
+  .screen-results :is(th, td) { padding-block: 4px; }
+  .screen-results tbody th { max-width: 0; width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .screen-results tbody th :is(b, span) { display: inline; }
+  .screen-results tbody th span { margin-left: 10px; }
+  .progress { padding-block: 5px; }
+}
 @media (orientation: landscape) and (max-height: 360px) {
   .rules { gap: 8px 40px; }
   .rules li { line-height: 1.4; }
@@ -1161,6 +1216,8 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   .rank-card { gap: 6px 12px; }
   .rank-card > .insignia { width: 48px; height: 48px; }
   .rank strong { font-size: 1.35rem; }
+  .unlocks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .unlocks li:nth-child(4) { display: none; }
   .unlocks img { height: 24px; }
   .records { gap: 4px; }
   .records section + section { padding-top: 4px; }
@@ -1170,6 +1227,8 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   .records small { font-size: 0.78rem; }
   .mode-text { padding-block: 7px 9px; }
   .gun-info h1 { font-size: 1.5rem; }
+  .locker { gap: 8px; padding: 10px 14px 12px; }
+  .effect-grid i { height: 48px; }
   .gun-card :is(img, .icon) { height: 32px; }
   .gun-card > .icon { height: 32px; padding: 3px; }
   .main-button.big { min-height: 56px; }

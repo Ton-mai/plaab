@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../src/config';
-import { addRound, addWaves, levelOf, NEW_CAREER, newSkins, parseCareer, rankOf, share, skinLevel } from '../src/core/career';
+import { addRound, addWaves, levelOf, NEW_CAREER, newLooks, parseCareer, rankOf, share } from '../src/core/career';
+import { EFFECTS, isEffect, isSkin, lookLevel, REWARDS, SKINS } from '../src/core/looks';
 import type { Score } from '../src/core/rules';
-import { SKINS, type Skin } from '../src/settings';
 
 const { career: C } = CONFIG;
 const score = (part: Partial<Score> = {}): Score => ({ kills: 3, outs: 1, points: 3, damage: 1500, shots: 100, hits: 60, heads: 5, took: [], ...part });
@@ -33,14 +33,22 @@ describe('เลเวล', () => {
     }
   });
 
-  it('สีเดิมใช้ได้เลย สีใหม่ปลดตามเลเวล', () => {
-    for (const skin of ['white', 'black', 'sand', 'orange'] as const) expect(skinLevel(skin)).toBe(1);
-    const locked = Object.keys(C.skins) as Skin[];
-    for (const skin of locked) expect(Object.hasOwn(SKINS, skin)).toBe(true);
-    const [first, second] = locked as [Skin, Skin];
-    expect(newSkins(skinLevel(first) - 1, skinLevel(first))).toEqual([first]);
-    expect(newSkins(1, skinLevel(second))).toEqual([first, second]);
-    expect(newSkins(skinLevel(first), skinLevel(first))).toEqual([]);
+  it('สกินและเอฟเฟกต์เริ่มต้นใช้ได้เลย ที่เหลือปลดตามเลเวล', () => {
+    for (const id of ['white', 'black', 'sand', 'orange'] as const) expect(lookLevel({ kind: 'skin', id })).toBe(1);
+    expect(lookLevel({ kind: 'effect', id: 'spark' })).toBe(1);
+    // ชื่อใน config ต้องมีจริง ไม่อย่างนั้นของชิ้นนั้นจะปลดล็อกตั้งแต่เริ่ม
+    for (const id of Object.keys(C.skins)) expect(isSkin(id)).toBe(true);
+    for (const id of Object.keys(C.effects)) expect(isEffect(id)).toBe(true);
+    expect(REWARDS).toHaveLength(Object.keys(SKINS).length + Object.keys(EFFECTS).length - 5);
+    for (const look of REWARDS) expect(lookLevel(look)).toBeLessThanOrEqual(C.maxLevel);
+  });
+
+  it('ขึ้นเลเวลแล้วได้ของที่อยู่ระหว่างทางครบ ไม่ได้ซ้ำ', () => {
+    let owned = 0;
+    for (let level = 1; level < C.maxLevel; level++) owned += newLooks(level, level + 1).length;
+    expect(owned).toBe(REWARDS.length);
+    expect(newLooks(1, C.maxLevel)).toEqual(REWARDS);
+    expect(newLooks(3, 3)).toEqual([]);
   });
 });
 

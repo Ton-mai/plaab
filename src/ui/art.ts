@@ -63,6 +63,7 @@ const icon = (body: string) => `<svg class="icon" viewBox="0 0 24 24" aria-hidde
 
 export const ICONS = {
   reload: icon('<path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.8 3v4.6h-4.6"/>'),
+  lock: icon('<path d="M6 11h12v9H6zM9 11V7.500a3 3 0 0 1 6 0V11"/>'),
   back: icon('<path d="M19 12H5M11 6l-6 6 6 6"/>'),
   person: icon('<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><circle cx="12" cy="9" r="2.3"/><path d="M7.8 17q0-4 4.2-4t4.2 4"/>'),
   gear: icon('<path d="M4 7h7M17 7h3M4 17h3M13 17h7"/><circle cx="14" cy="7" r="2.6"/><circle cx="10" cy="17" r="2.6"/>'),

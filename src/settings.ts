@@ -1,23 +1,9 @@
 import { CONFIG } from './config';
 import { isGun, type GunId } from './core/guns';
+import { isEffect, isSkin, type EffectId, type Skin } from './core/looks';
 import { cleanName } from './core/match';
 import { DEFAULT_RULES, isMinutes, isMode, tidyRules, type Rules } from './core/rules';
 import { isSkill, type SkillId } from './core/skills';
-
-/** ค่าที่ผู้เล่นเลือกเอง จำไว้ในเครื่องนี้เท่านั้น (ค่าปรับสมดุลเกมอยู่ใน config.ts) */
-export const SKINS = {
-  white: 'ขาว',
-  black: 'ดำ',
-  sand: 'ทราย',
-  orange: 'ส้ม',
-  // สีที่ปลดล็อกตามเลเวล ดู career.skins ใน config.ts
-  steel: 'เหล็ก',
-  night: 'เที่ยงคืน',
-  forest: 'พงไพร',
-  gold: 'ทอง',
-} as const;
-
-export type Skin = keyof typeof SKINS;
 
 /** ชื่อเรียกความชัดกล้องตามความสูงของภาพ ขนาดจริงอยู่ใน config.ts */
 export const CAMERA_NAMES: Readonly<Record<number, string>> = { 720: 'HD', 1080: 'Full HD', 1440: '2K', 2160: '4K' };
@@ -28,11 +14,14 @@ export function cameraChoices(userAgent = navigator.userAgent): number[] {
   return CONFIG.camera.sizes.map(([, height]) => height as number).filter((height) => height <= limit).reverse();
 }
 
+/** ค่าที่ผู้เล่นเลือกเอง จำไว้ในเครื่องนี้เท่านั้น (ค่าปรับสมดุลเกมอยู่ใน config.ts) */
 export interface Settings {
   gun: GunId;
   /** สกิลติดตัวในห้อง */
   skill: SkillId;
   skin: Skin;
+  /** เอฟเฟกต์ยิง */
+  effect: EffectId;
   sound: boolean;
   vibrate: boolean;
   debug: boolean;
@@ -51,7 +40,7 @@ export interface Settings {
 }
 
 const KEY = 'plaab.settings';
-const DEFAULTS: Settings = { gun: 'rifle', skill: 'shield', skin: 'white', sound: true, vibrate: true, debug: false, camera: 1080, name: '', rules: DEFAULT_RULES, agreed: false };
+const DEFAULTS: Settings = { gun: 'rifle', skill: 'shield', skin: 'white', effect: 'spark', sound: true, vibrate: true, debug: false, camera: 1080, name: '', rules: DEFAULT_RULES, agreed: false };
 
 export function parseSettings(raw: string | null): Settings {
   let saved: Partial<Record<keyof Settings, unknown>> = {};
@@ -68,7 +57,8 @@ export function parseSettings(raw: string | null): Settings {
   return {
     gun: isGun(saved.gun) ? saved.gun : DEFAULTS.gun,
     skill: isSkill(saved.skill) ? saved.skill : DEFAULTS.skill,
-    skin: typeof saved.skin === 'string' && Object.hasOwn(SKINS, saved.skin) ? (saved.skin as Skin) : DEFAULTS.skin,
+    skin: isSkin(saved.skin) ? saved.skin : DEFAULTS.skin,
+    effect: isEffect(saved.effect) ? saved.effect : DEFAULTS.effect,
     sound: flag('sound'),
     vibrate: flag('vibrate'),
     debug: flag('debug'),

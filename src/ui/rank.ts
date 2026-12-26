@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
-import { levelOf, newSkins, type Career } from '../core/career';
-import { settings, SKINS } from '../settings';
-import { gunPicture } from './gun-strip';
+import { levelOf, newLooks, type Career } from '../core/career';
+import { lookName } from '../core/looks';
+import { lookPicture } from './look-picture';
 
 export const number = (n: number) => n.toLocaleString('en-US');
 
@@ -30,16 +30,16 @@ export function levelChip(career: Career): string {
 export function progressStrip(before: Career, after: Career): string {
   const [old, now] = [levelOf(before.xp), levelOf(after.xp)];
   const up = now.level > old.level;
-  const gifts = newSkins(old.level, now.level);
+  const gifts = newLooks(old.level, now.level);
   const promoted = now.rank !== old.rank;
   const news = [
     up ? `ขึ้นเลเวล ${now.level}${promoted ? ` ยศ${now.rank}` : ''}` : `เลเวล ${now.level} ${now.rank}`,
-    ...(gifts.length ? [`ได้สีปืนใหม่ ${gifts.map((skin) => SKINS[skin]).join(', ')}`] : []),
+    ...(gifts.length ? [`ได้${gifts.map((look) => `${look.kind === 'skin' ? 'สกิน' : 'เอฟเฟกต์'}${lookName(look)}`).join(', ')}`] : []),
   ];
   return `<div class="progress${up ? ' up' : ''}">
     ${insignia(now.level)}
     <p><b>${news[0]}</b>${news[1] ? `<span>${news[1]}</span>` : ''}</p>
-    ${gifts[0] ? `<img src="${gunPicture(settings.gun, gifts[0])}" alt="" />` : ''}
+    ${gifts[0] ? `<img class="${gifts[0].kind}" src="${lookPicture(gifts[0])}" alt="" />` : ''}
     ${xpBar(up ? 0 : old.into / old.need, now.into / now.need)}
     <strong>+${number(after.xp - before.xp)}<small>XP</small></strong>
   </div>`;

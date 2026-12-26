@@ -9,8 +9,9 @@ import { FirstAid } from './first-aid';
 import { Sound } from './fx/audio';
 import { Game } from './game';
 import { CONFIG } from './config';
-import { addWaves, levelOf, skinLevel } from './core/career';
+import { addWaves, levelOf } from './core/career';
 import { GUNS, type GunId } from './core/guns';
+import { lookLevel } from './core/looks';
 import { GunView } from './gun/view';
 import { cleanCode } from './core/room-code';
 import type { Room } from './net/room';
@@ -23,6 +24,7 @@ import { RoomFlow } from './room-flow';
 import { saveSettings, settings } from './settings';
 import { Clips } from './ui/clips';
 import { careerScreen } from './ui/career';
+import { lockerScreen } from './ui/locker';
 import { Hud } from './ui/hud';
 import { kitPicture } from './ui/pictures';
 import { waveResultScreen } from './ui/results';
@@ -44,9 +46,11 @@ installNetworkGuard();
 const app = document.querySelector<HTMLElement>('#app')!;
 const params = new URLSearchParams(location.search);
 const sound = new Sound();
-// สถิติหายหรือถูกล้าง สีที่ปลดล็อกไว้ใช้ไม่ได้แล้ว
-if (skinLevel(settings.skin) > levelOf(career.xp).level) saveSettings({ skin: 'white' });
-const gun = GunView.create(settings.gun, settings.skin);
+// สถิติหายหรือถูกล้าง ของที่ปลดล็อกไว้ใช้ไม่ได้แล้ว
+const { level } = levelOf(career.xp);
+if (lookLevel({ kind: 'skin', id: settings.skin }) > level) saveSettings({ skin: 'white' });
+if (lookLevel({ kind: 'effect', id: settings.effect }) > level) saveSettings({ effect: 'spark' });
+const gun = GunView.create(settings.gun, settings.skin, settings.effect);
 /** สร้างตอนเข้าโหมดโดรนครั้งแรก */
 let drones: DroneView | null = null;
 /** ภาพห้องโชว์ ใช้เป็นพื้นหลังเมนู */
@@ -147,6 +151,10 @@ function goHome(): void {
     homeScreen(gun, career, {
       play: goModes,
       career: () => show(careerScreen(career, goHome)),
+      locker: () => {
+        gun?.unmount();
+        app.replaceChildren(lockerScreen(gun, career, sound, goHome));
+      },
       settings: () => openDialog('ตั้งค่า', settingsList(applySettings)),
       help: () => openDialog('วิธีเล่น', HELP_HTML),
       install: () => {
@@ -268,7 +276,7 @@ async function openSession(
   }
 
   const overlay = new Overlay(hud.canvas);
-  await Promise.all([gunId, ...others].map((id) => sound.prepare(id)).concat(overlay.rehearse()));
+  await Promise.all([gunId, ...others].map((id) => sound.prepare(id)).concat(overlay.rehearse(settings.effect)));
   let booth: Booth;
   try {
     booth = await openBooth(hud, overlay, loading.say, gunId);
@@ -290,7 +298,7 @@ async function openSession(
     return null;
   }
 
-  const game = new Game(gunId, hud, overlay, booth, sound, pauseGame, () => camera.lower());
+  const game = new Game(gunId, hud, overlay, booth, sound, settings.effect, pauseGame, () => camera.lower());
   booth.attach?.(game);
   const recorder = new Recorder(hud, gun, sound, game.paint, (reason) => void keepClip(reason));
   game.onScreen = (now, zoom, aim) => recorder.frame(now, zoom, aim);

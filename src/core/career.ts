@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import type { Skin } from '../settings';
+import { lookLevel, REWARDS, type Look } from './looks';
 import type { Score } from './rules';
 import type { WaveResult } from './waves';
 
@@ -61,12 +61,8 @@ export function levelOf(xp: number): Level {
 
 export const rankOf = (level: number): string => C.ranks.findLast(([from]) => level >= from)![1];
 
-/** ต้องถึงเลเวลไหนจึงใช้สีนี้ได้ */
-export const skinLevel = (skin: Skin): number => (C.skins as Partial<Record<Skin, number>>)[skin] ?? 1;
-
-/** สีที่ได้ใหม่ระหว่างสองเลเวลนี้ */
-export const newSkins = (before: number, after: number): Skin[] =>
-  (Object.keys(C.skins) as Skin[]).filter((skin) => skinLevel(skin) > before && skinLevel(skin) <= after);
+/** ของแต่งปืนที่ได้ใหม่ระหว่างสองเลเวลนี้ */
+export const newLooks = (before: number, after: number): Look[] => REWARDS.filter((look) => lookLevel(look) > before && lookLevel(look) <= after);
 
 export function addRound(career: Career, score: Score, won: boolean): Career {
   const { xp } = C;
