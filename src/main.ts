@@ -1,12 +1,15 @@
 import '@fontsource-variable/anuphan';
 import './style.css';
 import type { Booth } from './booth';
+import { career, record } from './career';
 import { DroneBooth } from './drone-booth';
+import { DroneSky } from './drone-sky';
 import { DroneView } from './drone/view';
 import { FirstAid } from './first-aid';
 import { Sound } from './fx/audio';
 import { Game } from './game';
 import { CONFIG } from './config';
+import { addWaves, levelOf, skinLevel } from './core/career';
 import { GUNS, type GunId } from './core/guns';
 import { GunView } from './gun/view';
 import { cleanCode } from './core/room-code';
@@ -19,8 +22,10 @@ import { RoomBooth } from './room-booth';
 import { RoomFlow } from './room-flow';
 import { saveSettings, settings } from './settings';
 import { Clips } from './ui/clips';
+import { careerScreen } from './ui/career';
 import { Hud } from './ui/hud';
 import { kitPicture } from './ui/pictures';
+import { waveResultScreen } from './ui/results';
 import { Overlay } from './ui/overlay';
 import { lockZoom, onTap } from './ui/zoom-lock';
 import {
@@ -32,12 +37,15 @@ import { createDetector, type Detector } from './vision/detector';
 import { BodySense, hasCompass } from './vision/body-sense';
 import { askMotionPermission } from './vision/motion';
 import { installNetworkGuard } from './vision/network-guard';
+import { WaveBooth } from './wave-booth';
 
 installNetworkGuard();
 
 const app = document.querySelector<HTMLElement>('#app')!;
 const params = new URLSearchParams(location.search);
 const sound = new Sound();
+// สถิติหายหรือถูกล้าง สีที่ปลดล็อกไว้ใช้ไม่ได้แล้ว
+if (skinLevel(settings.skin) > levelOf(career.xp).level) saveSettings({ skin: 'white' });
 const gun = GunView.create(settings.gun, settings.skin);
 /** สร้างตอนเข้าโหมดโดรนครั้งแรก */
 let drones: DroneView | null = null;
@@ -136,8 +144,9 @@ function goHome(): void {
   endSession();
   gun?.unmount();
   app.replaceChildren(
-    homeScreen(gun, {
+    homeScreen(gun, career, {
       play: goModes,
+      career: () => show(careerScreen(career, goHome)),
       settings: () => openDialog('ตั้งค่า', settingsList(applySettings)),
       help: () => openDialog('วิธีเล่น', HELP_HTML),
       install: () => {
@@ -151,7 +160,8 @@ function goHome(): void {
 function goModes(): void {
   invited = '';
   endSession();
-  show(modesScreen(gun, () => void startGame('people'), () => void startGame('drones'), () => rooms.enter(), goHome));
+  const play = (mode: SoloMode) => () => void startGame(mode);
+  show(modesScreen(gun, career.bestScore, { rooms: () => rooms.enter(), waves: play('waves'), drones: play('drones'), practice: play('people') }, goHome));
 }
 
 /** รหัสห้องจากลิงก์เชิญ ใช้ครั้งเดียว */
@@ -184,6 +194,8 @@ function applySettings(): void {
 
 // ---- เกม ----
 
+type SoloMode = 'people' | 'drones' | 'waves';
+
 type OpenBooth = (hud: Hud, overlay: Overlay, say: (text: string) => void, gun: GunId) => Promise<Booth>;
 
 /** ปืนที่เจ้าของห้องรับรู้ ใช้ตามนั้น กระสุนและดาเมจจะได้ตรงกัน ไต่ปืนต้องเตรียมไว้ทุกกระบอก */
@@ -202,14 +214,26 @@ const DRONE_BOOTH_HELP: [string, string] = [
 ];
 
 /** เรียกจากการแตะปุ่มเสมอ เสียง เต็มจอ และเซนเซอร์ต้องขอในจังหวะนั้น */
-async function startGame(mode: 'people' | 'drones'): Promise<void> {
+async function startGame(mode: SoloMode): Promise<void> {
   sound.unlock();
   // ต้องขอก่อนเต็มจอ เพราะเต็มจออาจใช้สิทธิ์จากการแตะครั้งนี้ไป
   const motion = askMotionPermission();
   void enterLandscape();
   const retry = () => void startGame(mode);
-  if (mode === 'drones') await openSession(openDrones, DRONE_BOOTH_HELP, retry, goModes, motion);
-  else await openSession(openPeople, CAMERA_BOOTH_HELP, retry, goModes, motion);
+  if (mode === 'people') await openSession(openPeople, CAMERA_BOOTH_HELP, retry, goModes, motion);
+  else if (mode === 'drones') await openSession(openDrones, DRONE_BOOTH_HELP, retry, goModes, motion);
+  else await openSession(openWaves, DRONE_BOOTH_HELP, retry, endWaves, motion);
+}
+
+/** แพ้หรือกดออกกลางทาง นับแต้มให้เหมือนกัน */
+function endWaves(): void {
+  const booth = session?.booth;
+  const result = booth instanceof WaveBooth ? booth.result : null;
+  // ยังไม่ได้ยิงเลย ไม่มีอะไรให้สรุป
+  if (!result?.shots) return goModes();
+  const progress = record((now) => addWaves(now, result));
+  endSession();
+  show(waveResultScreen(result, progress, () => void startGame('waves'), goModes));
 }
 
 /** เปิดกล้องและเริ่มเกม คืน null ถ้าไม่สำเร็จ โดยแสดงหน้าปัญหาให้แล้ว */
@@ -291,11 +315,22 @@ async function openPeople(hud: Hud, overlay: Overlay, say: (text: string) => voi
 }
 
 async function openDrones(hud: Hud, overlay: Overlay, say: (text: string) => void, gunId: GunId): Promise<Booth> {
+  return new DroneBooth(hud, await openSky('practice', hud, overlay, say), GUNS[gunId]);
+}
+
+async function openWaves(hud: Hud, overlay: Overlay, say: (text: string) => void, gunId: GunId): Promise<Booth> {
+  return new WaveBooth(hud, await openSky('waves', hud, overlay, say), GUNS[gunId], sound, endWaves);
+}
+
+async function openSky(mode: 'practice' | 'waves', hud: Hud, overlay: Overlay, say: (text: string) => void): Promise<DroneSky> {
   say('กำลังปล่อยโดรน');
+  // ให้ข้อความขึ้นก่อน สร้างโมเดลครั้งแรกจอจะค้างครู่หนึ่ง
+  await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
   drones ??= DroneView.create();
   if (!drones) throw new Error('ไม่มี WebGL');
+  drones.prepare(mode);
   await drones.warmUp();
-  return new DroneBooth(hud, overlay, drones, GUNS[gunId]);
+  return new DroneSky(hud, overlay, drones);
 }
 
 /** หยุดเกมไว้ระหว่างที่หน้าต่างนี้เปิดอยู่ ปิดด้วยปุ่มหรือปุ่มย้อนกลับของเครื่องก็กลับเข้าเกมเหมือนกัน */

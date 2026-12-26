@@ -58,6 +58,13 @@ export function paint(m: Materials, colors: SkinColors): void {
   m.frame.color.set(colors.frame);
   m.lit.color.set(colors.glow);
   m.print.color.set(colors.print);
+  polish(m.shell, colors, 0.58);
+}
+
+/** สีโลหะสะท้อนห้องมากกว่า สีอื่นเป็นพลาสติกด้านตามเดิม */
+export function polish(shell: THREE.MeshPhysicalMaterial, { metal }: SkinColors, roughness: number): void {
+  shell.metalness = metal ? 0.8 : 0;
+  shell.roughness = metal ? 0.34 : roughness;
 }
 
 /** ชุดก่อสร้างของปืนหนึ่งกระบอก ชิ้นที่ใช้ซ้ำทุกแบบอยู่ที่นี่ */

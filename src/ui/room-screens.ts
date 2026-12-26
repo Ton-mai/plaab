@@ -10,6 +10,7 @@ import { ICONS, TICKS } from './art';
 import { gunPicture, gunStrip } from './gun-strip';
 import { settings } from '../settings';
 import { playerPicture, TEAMS } from './pictures';
+import { insignia } from './rank';
 import { button, on, screen } from './screens';
 
 // ---- สร้างหรือเข้าห้อง ----
@@ -186,7 +187,7 @@ export function lobbyScreen(gun: GunView | null, room: Room, actions: LobbyActio
     item.className = 'seat';
     item.classList.toggle('offline', !player.online);
     const picture = playerPicture(gun, rules.teams ? TEAMS[player.team].seat : index);
-    item.innerHTML = `<span class="seat-picture">${picture ? `<img src="${picture}" alt="" />` : ''}</span><img class="seat-gun" src="${gunPicture(player.gun, 'black')}" alt="" /><strong></strong><span class="seat-note"></span>`;
+    item.innerHTML = `<span class="seat-picture">${picture ? `<img src="${picture}" alt="" />` : ''}</span><img class="seat-gun" src="${gunPicture(player.gun, 'black')}" alt="" /><span class="seat-level">${insignia(player.level)}${player.level}</span><strong></strong><span class="seat-note"></span>`;
     // ชื่อมาจากเครื่องอื่น ใส่เป็นข้อความเท่านั้น
     item.querySelector('strong')!.textContent = player.name;
     item.querySelector('.seat-note')!.textContent = !player.online ? 'หลุด กำลังรอกลับมา' : player.compass ? `${rules.teams ? `${TEAMS[player.team].name} ` : ''}${GUNS[player.gun].name} ${SKILLS[player.skill].name}` : 'เซนเซอร์ปิดอยู่';

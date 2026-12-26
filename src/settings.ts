@@ -10,6 +10,11 @@ export const SKINS = {
   black: 'ดำ',
   sand: 'ทราย',
   orange: 'ส้ม',
+  // สีที่ปลดล็อกตามเลเวล ดู career.skins ใน config.ts
+  steel: 'เหล็ก',
+  night: 'เที่ยงคืน',
+  forest: 'พงไพร',
+  gold: 'ทอง',
 } as const;
 
 export type Skin = keyof typeof SKINS;

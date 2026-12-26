@@ -17,8 +17,18 @@ interface Spot {
 
 export type DroneState = 'flying' | 'falling' | 'waiting';
 
+/** แบบของโดรน look บอกว่าใช้โมเดลไหน ที่เหลือดูใน CONFIG.waves.kinds */
+export interface DroneSpec {
+  look: string;
+  hp: number;
+  scale: number;
+  pace: number;
+  armor: number;
+}
+
 export interface Drone {
   readonly slot: number;
+  spec: DroneSpec;
   state: DroneState;
   hp: number;
   position: Vec3;
@@ -57,7 +67,8 @@ export interface Airspace {
   turnRate: number;
 }
 
-export type DroneConfig = Omit<typeof CONFIG.drones, 'count'> & { readonly count: number };
+type Tuned = 'count' | 'respawnMs' | 'staggerMs' | 'paceStep';
+export type DroneConfig = Omit<typeof CONFIG.drones, Tuned | 'hoverMs'> & Readonly<Record<Tuned, number>> & { readonly hoverMs: readonly [number, number] };
 
 const RAD = Math.PI / 180;
 
@@ -68,13 +79,19 @@ export class DroneField {
   downed = 0;
   private readonly flights: Flight[];
   private clock = 0;
+  private readonly plain: DroneSpec;
 
+  /** @param supply ลำถัดไปเป็นแบบไหน คืน null ถ้ายังไม่ปล่อย ไม่ใส่คือโดรนซ้อมมาเรื่อย ๆ */
   constructor(
     private readonly cfg: DroneConfig = CONFIG.drones,
     private readonly random: () => number = Math.random,
+    private readonly supply: (() => DroneSpec | null) | null = null,
   ) {
+    const plain: DroneSpec = { look: 'practice', hp: cfg.hp, scale: 1, pace: 1, armor: 1 };
+    this.plain = plain;
     this.drones = Array.from({ length: cfg.count }, (_, slot) => ({
       slot,
+      spec: plain,
       state: 'waiting' as const,
       hp: cfg.hp,
       position: { x: 0, y: 0, z: -cfg.distance[1] },
@@ -95,7 +112,9 @@ export class DroneField {
       drone.stateMs += deltaMs;
       drone.sinceHitMs += deltaMs;
       if (drone.state === 'waiting') {
-        if (drone.stateMs >= this.cfg.respawnMs) this.launch(drone, air);
+        if (drone.stateMs < this.cfg.respawnMs) continue;
+        const spec = this.supply ? this.supply() : this.plain;
+        if (spec) this.launch(drone, spec, air);
       } else if (drone.state === 'falling') {
         const seconds = drone.stateMs / 1000;
         drone.position.y -= 2 * this.cfg.fallSpeed * seconds * (deltaMs / 1000);
@@ -111,7 +130,7 @@ export class DroneField {
     const found = this.find(direction);
     if (!found) return { hit: false, offBy: this.offBy(direction) };
     const { drone, zone } = found;
-    const damage = gun[zone];
+    const damage = zone === 'head' ? gun.head : Math.max(1, Math.round(gun.body * drone.spec.armor));
     drone.hp = Math.max(0, drone.hp - damage);
     drone.sinceHitMs = 0;
     if (drone.hp === 0) {
@@ -134,11 +153,18 @@ export class DroneField {
       const dy = p.y - direction.y * along;
       const side = Math.hypot(p.x - direction.x * along, p.z - direction.z * along);
       const { halfWidth, halfHeight, coreRadius } = this.cfg;
-      if ((side / halfWidth) ** 2 + (dy / halfHeight) ** 2 > 1) continue;
+      const { scale } = drone.spec;
+      // กำลังสามทำให้วงรีเหลี่ยมขึ้น คลุมใบพัดและปืนตรงมุม
+      if ((side / halfWidth) ** 3 + Math.abs(dy / halfHeight) ** 3 > scale ** 3) continue;
       nearest = along;
-      best = { drone, zone: Math.hypot(side, dy) <= coreRadius ? 'head' : 'body' };
+      best = { drone, zone: Math.hypot(side, dy) <= coreRadius * scale ? 'head' : 'body' };
     }
     return best;
+  }
+
+  /** เข้าที่แล้ว ไม่ใช่กำลังบินเข้ามา */
+  settled({ slot, state }: Drone): boolean {
+    return state === 'flying' && !this.flights[slot]!.entering;
   }
 
   private offBy(direction: Vec3): number | null {
@@ -152,12 +178,13 @@ export class DroneField {
     return least;
   }
 
-  private launch(drone: Drone, air: Airspace): void {
+  private launch(drone: Drone, spec: DroneSpec, air: Airspace): void {
+    drone.spec = spec;
     const to = this.pickSpot(drone, air, null);
     // โผล่มาจากด้านบนไกล ๆ แล้วบินเข้าหา
     const from = { yaw: to.yaw, pitch: to.pitch + 40 * RAD, distance: this.cfg.distance[1] * 1.8 };
     this.flights[drone.slot] = { from, to, legMs: this.cfg.enterMs, hoverMs: this.hoverMs(air), elapsed: 0, entering: true };
-    drone.hp = this.cfg.hp;
+    drone.hp = spec.hp;
     drone.drift = 0;
     drone.sinceHitMs = Infinity;
     drone.position = toVec(from);
@@ -170,7 +197,7 @@ export class DroneField {
     const speedUp = flight.entering ? 1 : pace;
     flight.elapsed += deltaMs * speedUp;
     if (flight.elapsed >= flight.legMs + flight.hoverMs) {
-      flight = { from: flight.to, to: this.pickSpot(drone, air, flight.to), legMs: this.legMs(), hoverMs: this.hoverMs(air), elapsed: 0, entering: false };
+      flight = { from: flight.to, to: this.pickSpot(drone, air, flight.to), legMs: this.legMs() * drone.spec.pace, hoverMs: this.hoverMs(air) * drone.spec.pace, elapsed: 0, entering: false };
       this.flights[drone.slot] = flight;
     }
     if (flight.elapsed >= flight.legMs) flight.entering = false;

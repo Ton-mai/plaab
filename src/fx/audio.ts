@@ -146,6 +146,25 @@ export class Sound {
     this.tone('sawtooth', 620, 70, 0.08, 0.5, 0.1);
   }
 
+  /** โดรนเริ่มชาร์จ เสียงไต่ขึ้นเบา ๆ */
+  droneCharge(): void {
+    this.tone('sine', 420, 1500, 0, 0.62, 0.2);
+    this.tone('triangle', 210, 750, 0, 0.62, 0.12);
+  }
+
+  droneFire(): void {
+    this.tone('sawtooth', 1500, 190, 0, 0.2, 0.2);
+    this.hiss(3200, 0, 0.16, 0.3, 'bandpass', 700);
+  }
+
+  /** บอสมา */
+  alarm(): void {
+    for (let i = 0; i < 3; i++) {
+      this.tone('sawtooth', 233, 220, i * 0.46, 0.2, 0.22);
+      this.tone('sawtooth', 311, 293, i * 0.46 + 0.22, 0.2, 0.22);
+    }
+  }
+
   /** เราโดนยิง */
   hurt(): void {
     this.sfx('hurt', 0, 1, 0.95 + Math.random() * 0.1);

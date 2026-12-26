@@ -251,8 +251,8 @@ export class Overlay {
     this.label(text, x + width / 2 + lean / 2, y - 8, 'center', 15);
   }
 
-  /** ลูกศรรอบเป้า ชี้ไปหาเป้าหมายที่อยู่นอกจอ มุมวัดตามเข็มจากทางขวา ใส่รูปแล้วรูปอยู่หลังลูกศร */
-  pointer(angle: number, color: string = COLORS.accent, image?: HTMLImageElement): void {
+  /** ลูกศรรอบเป้า ชี้ไปหาเป้าหมายที่อยู่นอกจอ มุมวัดตามเข็มจากทางขวา ใส่รูปแล้วรูปอยู่หลังลูกศร คืนตำแหน่งของลูกศร */
+  pointer(angle: number, color: string = COLORS.accent, image?: HTMLImageElement): Point {
     const { ctx } = this;
     const radius = Math.min(this.width, this.height) * 0.33;
     if (image) this.sprite(image, { x: this.centre.x + Math.cos(angle) * (radius - 38), y: this.centre.y + Math.sin(angle) * (radius - 38) }, 62, 0);
@@ -266,6 +266,45 @@ export class Overlay {
     ctx.stroke(arrow);
     ctx.fillStyle = color;
     ctx.fill(arrow);
+    ctx.restore();
+    return { x: this.centre.x + Math.cos(angle) * radius, y: this.centre.y + Math.sin(angle) * radius };
+  }
+
+  /** โดรนกำลังชาร์จจะยิงเรา: เข็มรอบนอกหุบเข้าหาตา หุบสนิทเมื่อไรยิงเมื่อนั้น */
+  charge(at: Point, core: number, progress: number): void {
+    const { ctx } = this;
+    const radius = core * (1.25 + 2.4 * (1 - progress));
+    const ring = new Path2D();
+    for (let i = 0; i < 4; i++) {
+      const start = (i * Math.PI) / 2 + 0.22 + (1 - progress) * 1.6;
+      ring.moveTo(at.x + Math.cos(start) * radius, at.y + Math.sin(start) * radius);
+      ring.arc(at.x, at.y, radius, start, start + Math.PI / 2 - 0.44);
+    }
+    ctx.lineCap = 'butt';
+    for (const [color, width] of [[COLORS.ink, 8], [progress > 0.72 ? COLORS.white : COLORS.accent, 4.5]] as const) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke(ring);
+    }
+  }
+
+  /** ลำแสงของโดรนพุ่งเข้าหาเรา ใกล้เข้ามายิ่งใหญ่ */
+  bolt(tail: Point, head: Point, size: number): void {
+    const { ctx } = this;
+    const radius = clamp(size, 4, 60);
+    const angle = Math.atan2(head.y - tail.y, head.x - tail.x);
+    const [nx, ny] = [-Math.sin(angle), Math.cos(angle)];
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const [width, tint, alpha] of [[2.4, '255 83 20', 0.5], [1.3, '255 130 60', 0.8], [0.6, '255 246 235', 1]] as const) {
+      const r = radius * width;
+      ctx.fillStyle = `rgb(${tint} / ${alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(tail.x, tail.y);
+      ctx.lineTo(head.x + nx * r, head.y + ny * r);
+      ctx.arc(head.x, head.y, r, angle + Math.PI / 2, angle - Math.PI / 2, true);
+      ctx.fill();
+    }
     ctx.restore();
   }
 

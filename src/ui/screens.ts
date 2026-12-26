@@ -1,3 +1,4 @@
+import { levelOf, skinLevel, type Career } from '../core/career';
 import { GUNS } from '../core/guns';
 import { SKIN_COLORS } from '../gun/skins';
 import type { GunView } from '../gun/view';
@@ -7,6 +8,7 @@ import type { CameraProblem } from '../vision/camera';
 import { ICONS, logo, TICKS } from './art';
 import { gunStrip } from './gun-strip';
 import { type ModePicture, modePictures } from './pictures';
+import { levelChip, number } from './rank';
 
 export function screen(name: string, html: string): HTMLElement {
   const el = document.createElement('main');
@@ -66,10 +68,14 @@ export interface HomeActions {
   settings: () => void;
   help: () => void;
   install: () => void;
+  career: () => void;
 }
 
-export function homeScreen(gun: GunView | null, actions: HomeActions): HTMLElement {
+export function homeScreen(gun: GunView | null, career: Career, actions: HomeActions): HTMLElement {
   const skins = Object.keys(SKINS) as Skin[];
+  const { level } = levelOf(career.xp);
+  /** ยังใช้ไม่ได้ ต้องถึงเลเวลนี้ */
+  const locked = (skin: Skin) => (skinLevel(skin) > level ? skinLevel(skin) : 0);
   const el = screen(
     'home',
     `<div class="gun-stand"></div>
@@ -77,6 +83,7 @@ export function homeScreen(gun: GunView | null, actions: HomeActions): HTMLEleme
        ${logo('row')}
        <nav>
          <button class="pill-button" data-id="install" type="button" hidden></button>
+         <button class="level-chip" data-id="career" type="button" aria-label="สถิติของคุณ">${levelChip(career)}</button>
          <button class="round-button" data-id="help" type="button" aria-label="วิธีเล่น">${ICONS.help}</button>
          <button class="round-button" data-id="settings" type="button" aria-label="ตั้งค่า">${ICONS.gear}</button>
        </nav>
@@ -87,7 +94,7 @@ export function homeScreen(gun: GunView | null, actions: HomeActions): HTMLEleme
          ${skins
            .map(
              (id) => `<label style="--shell:${SKIN_COLORS[id].shell};--frame:${SKIN_COLORS[id].frame};--glow:${SKIN_COLORS[id].glow}">
-               <input type="radio" name="skin" value="${id}" aria-label="${SKINS[id]}" /><i></i></label>`,
+               <input type="radio" name="skin" value="${id}" aria-label="${SKINS[id]}${locked(id) ? ` ปลดล็อกที่เลเวล ${locked(id)}` : ''}"${locked(id) ? ' disabled' : ''} /><i></i>${locked(id) ? `<b>${locked(id)}</b>` : ''}</label>`,
            )
            .join('')}
        </fieldset>
@@ -108,7 +115,7 @@ export function homeScreen(gun: GunView | null, actions: HomeActions): HTMLEleme
     // ให้ปุ่มเปลี่ยนก่อน โมเดลที่ยังไม่เคยเปิดใช้เวลาสร้างครู่หนึ่ง
     requestAnimationFrame(() => setTimeout(() => el.isConnected && gun?.setGun(settings.gun)));
   });
-  el.querySelector('.bottombar')!.prepend(strip.el);
+  button(el, 'play').before(strip.el);
   showInfo();
   for (const input of el.querySelectorAll<HTMLInputElement>('input[name=skin]')) {
     input.checked = input.value === settings.skin;
@@ -121,6 +128,7 @@ export function homeScreen(gun: GunView | null, actions: HomeActions): HTMLEleme
   }
   on(el, 'play', actions.play);
   on(el, 'settings', actions.settings);
+  on(el, 'career', actions.career);
   on(el, 'help', actions.help);
   on(el, 'install', actions.install);
   const showInstall = () => {
@@ -140,7 +148,7 @@ export function homeScreen(gun: GunView | null, actions: HomeActions): HTMLEleme
 
 // ---- เลือกโหมด ----
 
-export function modesScreen(gun: GunView | null, onPractice: () => void, onDrones: () => void, onRooms: () => void, onBack: () => void): HTMLElement {
+export function modesScreen(gun: GunView | null, best: number, pick: Record<ModePicture, () => void>, onBack: () => void): HTMLElement {
   const pictures = modePictures(gun);
   const mode = (id: ModePicture, title: string, text: string) =>
     `<button class="mode" data-id="${id}" type="button">
@@ -155,13 +163,12 @@ export function modesScreen(gun: GunView | null, onPractice: () => void, onDrone
      </header>
      <div class="modes">
        ${mode('rooms', 'ห้องเพื่อน 2-4 คน', 'คนละเครื่อง คนสุดท้ายชนะ')}
-       ${mode('drones', 'ยิงโดรน', 'เล่นคนเดียว หมุนตัวหาโดรน')}
-       ${mode('practice', 'ซ้อมกับเพื่อน', 'เครื่องเดียว เล็งเพื่อนที่ยืนให้')}
+       ${mode('waves', 'โดรนบุก', best ? `สูงสุด ${number(best)} แต้ม` : 'เล่นคนเดียว บอสทุก 5 ด่าน')}
+       ${mode('drones', 'ซ้อมยิงโดรน', 'โดรนไม่ยิงสวน')}
+       ${mode('practice', 'ซ้อมกับเพื่อน', 'เครื่องเดียว เพื่อนยืนให้เล็ง')}
      </div>`,
   );
-  on(el, 'practice', onPractice);
-  on(el, 'drones', onDrones);
-  on(el, 'rooms', onRooms);
+  for (const [id, go] of Object.entries(pick)) on(el, id, go);
   on(el, 'back', onBack);
   return el;
 }

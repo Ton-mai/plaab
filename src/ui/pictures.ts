@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { buildDrone, DRONE_COLORS } from '../drone/model';
+import { buildDrone, buildWaveDrone, DRONE_COLORS } from '../drone/model';
 import type { GunView } from '../gun/view';
 import { buildFigure } from '../three/figure';
 import { buildFirstAid } from '../three/first-aid';
 
-export type ModePicture = 'practice' | 'drones' | 'rooms';
+export type ModePicture = 'rooms' | 'waves' | 'drones' | 'practice';
 
 /** สีประจำที่นั่งในห้อง ใช้กับหุ่นและแถบชื่อ ไม่เกี่ยวกับการระบุตัว */
 export const SEATS = [
@@ -62,11 +62,24 @@ export function modePictures(gun: GunView | null): Record<ModePicture, string> |
     return f;
   };
   const group = (...parts: THREE.Object3D[]) => new THREE.Group().add(...parts);
-  const drone = buildDrone(DRONE_COLORS[0]!, 1).root;
-  drone.rotation.set(0.2, -0.42, 0.06);
+  const hover = (drone: THREE.Object3D, scale: number, at: [number, number, number], turn: number) => {
+    drone.position.set(...at);
+    drone.rotation.set(0.2, turn, 0.06);
+    drone.scale.setScalar(scale);
+    return drone;
+  };
   cached = {
     practice: gun.photo(group(figure('#e9ebee', '#ff5314', 0, 0, -0.35)), [0, 0.42, 2.3], [0, 0.38, 0]),
-    drones: gun.photo(group(drone), [0, 0.12, 2.35], [0, 0, 0]),
+    drones: gun.photo(group(hover(buildDrone(DRONE_COLORS[0]!, 1).root, 1, [0, 0, 0], -0.42)), [0, 0.12, 2.35], [0, 0, 0]),
+    waves: gun.photo(
+      group(
+        hover(buildWaveDrone('boss').root, 1.15, [0, 0.02, 0], -0.16),
+        hover(buildWaveDrone('swift').root, 0.62, [-0.78, -0.3, 0.1], 0.35),
+        hover(buildWaveDrone('scout').root, 0.62, [0.8, -0.28, 0], -0.5),
+      ),
+      [0, 0.1, 2.9],
+      [0, -0.03, 0],
+    ),
     rooms: gun.photo(
       group(
         figure('#e9ebee', '#ff5314', -0.3, 0.1, 0.3),

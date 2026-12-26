@@ -6,7 +6,7 @@ import { canvasTexture, glowTexture, gripTexture, Kit, outline, slab, slanted, t
 import { WORDMARK } from '../ui/art';
 import type { Flash } from './flash';
 import type { GunModel, ReloadMotion } from './model';
-import { gloveHand, gripHand } from './parts';
+import { gloveHand, gripHand, polish } from './parts';
 
 /** ถอดแบตเก่า ใส่ก้อนใหม่ แล้วรั้งคันชาร์จข้างซ้าย */
 const RELOAD: ReloadMotion = {
@@ -249,6 +249,7 @@ export function buildLaser(): GunModel {
     reload: RELOAD,
     setSkin(c) {
       shell.color.set(c.shell);
+      polish(shell, c, 0.38);
       frame.color.set(c.frame);
       lit.color.set(c.glow);
       lens.color.set(c.glow);

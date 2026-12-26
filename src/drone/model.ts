@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { WAVE_KINDS, type WaveKind } from '../core/waves';
 import { canvasTexture, Kit, outline, pebble, slab, slanted, V, type XY } from '../three/kit';
 
 export interface DroneColors {
@@ -17,12 +18,26 @@ export const DRONE_COLORS: DroneColors[] = [
   { shell: '#ff4d0d', frame: '#1c1f22', eye: '#ffffff', print: '#ffffff' },
 ];
 
+/** แบบของโดรนบุก practice คือโดรนซ้อม */
+export type DroneLook = 'practice' | WaveKind;
+
+const WAVE_COLORS: Record<WaveKind, DroneColors> = {
+  scout: { shell: '#e9ebee', frame: '#1c1f22', eye: '#ff5314', print: '#1c1f22' },
+  swift: { shell: '#2f3338', frame: '#0e1012', eye: '#ff5314', print: '#ff5314' },
+  heavy: { shell: '#ff4d0d', frame: '#1c1f22', eye: '#ffffff', print: '#ffffff' },
+  boss: { shell: '#23272b', frame: '#d8420c', eye: '#ffffff', print: '#ffffff' },
+};
+
+export const buildWaveDrone = (kind: WaveKind): DroneModel => buildDrone(WAVE_COLORS[kind], WAVE_KINDS.indexOf(kind) + 1, kind);
+
 export interface DroneModel {
   root: THREE.Group;
   /** หมุนใบพัด หน่วยเรเดียน */
   spin(angle: number): void;
-  /** 0-1 วาบขาวตอนโดนยิง และความสว่างของตา */
-  setGlow(flash: number, eye: number): void;
+  /** 0-1 วาบขาวตอนโดนยิง ความสว่างของตา และชาร์จจะยิงไปแค่ไหน */
+  setGlow(flash: number, eye: number, charge?: number): void;
+  /** ลำใหม่ที่ใช้รูปทรงร่วมกัน ไม่ต้องสร้างใหม่ */
+  copy(): DroneModel;
 }
 
 const mirrored = (points: readonly XY[]): XY[] => points.map(([x, y]): XY => [-x, y]).reverse();
@@ -31,7 +46,7 @@ const mirrored = (points: readonly XY[]): XY[] => points.map(([x, y]): XY => [-x
  * โดรนออกแบบเอง เกราะตัดเฉียงชุดเดียวกับปืน หัวกล้องเหลี่ยมและตาวงแหวนดวงเดียว
  * หน่วยเป็นเมตร หันหน้าไปทาง +Z กว้างราว 1 เมตร ต้องตรงกับขนาดยิงโดนใน config
  */
-export function buildDrone(colors: DroneColors, number: number): DroneModel {
+export function buildDrone(colors: DroneColors, number: number, look: DroneLook = 'practice'): DroneModel {
   const root = new THREE.Group();
   const shell = new THREE.MeshPhysicalMaterial({ color: colors.shell, roughness: 0.38, clearcoat: 0.6, clearcoatRoughness: 0.25, envMapIntensity: 0.6 });
   const frame = new THREE.MeshPhysicalMaterial({ color: colors.frame, roughness: 0.5, clearcoat: 0.3, envMapIntensity: 0.85 });
@@ -86,6 +101,7 @@ export function buildDrone(colors: DroneColors, number: number): DroneModel {
   const fade = Array.from({ length: glow.attributes.position!.count }, (_, i) => [1, 1, 1, i === 0 ? 0.5 : 0]).flat();
   glow.setAttribute('color', new THREE.Float32BufferAttribute(fade, 4));
   const glowMesh = new THREE.Mesh(glow, halo);
+  glowMesh.name = 'halo';
   glowMesh.position.z = 0.35;
   root.add(glowMesh);
 
@@ -103,7 +119,6 @@ export function buildDrone(colors: DroneColors, number: number): DroneModel {
   kit.add(new THREE.SphereGeometry(0.043, 24, 16), glass, 0, -0.185, 0.1);
 
   // ---- แขนและใบพัดในวงแหวน ----
-  const rotors: THREE.Group[] = [];
   const blade = mergeGeometries(
     [0, 1, 2].map((i) => slab(outline([[0.015, -0.01], [0.05, -0.02], [0.122, -0.013], [0.122, 0.008], [0.015, 0.01]], 0.005), 0.005, 0.001).rotateX(-Math.PI / 2 + 0.25).rotateY((i * Math.PI * 2) / 3)),
   );
@@ -133,14 +148,15 @@ export function buildDrone(colors: DroneColors, number: number): DroneModel {
     kit.add(new THREE.CylinderGeometry(0.02, 0.031, 0.014, 24), frame, hub.x, hub.y + 0.034, hub.z);
     for (let i = 0; i < 2; i++) kit.add(new THREE.BoxGeometry(0.265, 0.012, 0.012).rotateY(Math.PI / 4 + (i * Math.PI) / 2), frame, hub.x, hub.y - 0.024, hub.z);
     const rotor = new THREE.Group();
+    rotor.name = 'rotor';
     rotor.position.set(hub.x, hub.y + 0.024, hub.z);
     rotor.add(new THREE.Mesh(blade, frame));
     const disc = new THREE.Mesh(new THREE.CircleGeometry(0.126, 32).rotateX(-Math.PI / 2), blur);
     disc.position.y = 0.003;
     rotor.add(disc);
     root.add(rotor);
-    rotors.push(rotor);
   }
+  dress(look, kit, { shell, frame, metal, glass, eye });
   kit.build(root);
 
   // ---- หมายเลขลำ ----
@@ -158,18 +174,88 @@ export function buildDrone(colors: DroneColors, number: number): DroneModel {
     mesh.rotation.x = tilt;
     root.add(mesh);
   };
-  label(0, 0.13, 0.3365, 0.075, 0);
+  // คิ้วของบอสมีไฟแถวแทน
+  if (look !== 'boss') label(0, 0.13, 0.3365, 0.075, 0);
   label(0, 0.18, -0.15, 0.1, -Math.PI / 2);
 
   for (const m of [shell, frame, metal]) m.emissive.set('#ffffff');
-  const eyeColor = new THREE.Color(colors.eye);
+  return rig(root, { shell, frame, metal, eye, halo });
+}
+
+/** วัสดุที่เปลี่ยนตามอาการของแต่ละลำ */
+interface Lively {
+  shell: THREE.MeshPhysicalMaterial;
+  frame: THREE.MeshPhysicalMaterial;
+  metal: THREE.MeshStandardMaterial;
+  eye: THREE.MeshBasicMaterial;
+  halo: THREE.MeshBasicMaterial;
+}
+
+function rig(root: THREE.Group, m: Lively): DroneModel {
+  const rotors = root.getObjectsByProperty('name', 'rotor');
+  const halo = root.getObjectByName('halo')!;
+  const eyeColor = m.halo.color.clone();
+  for (const part of [m.shell, m.frame, m.metal]) part.emissiveIntensity = 0;
   return {
     root,
     spin: (angle) => rotors.forEach((r, i) => (r.rotation.y = i % 2 ? angle : -angle)),
-    setGlow(flash, level) {
-      shell.emissiveIntensity = frame.emissiveIntensity = metal.emissiveIntensity = flash * 0.75;
-      eye.color.copy(eyeColor).multiplyScalar(level);
-      halo.opacity = level;
+    setGlow(flash, level, charge = 0) {
+      m.shell.emissiveIntensity = m.frame.emissiveIntensity = m.metal.emissiveIntensity = flash * 0.75;
+      m.eye.color.copy(eyeColor).multiplyScalar(level);
+      m.halo.opacity = level;
+      halo.scale.setScalar(1 + charge * 1.4);
+    },
+    copy() {
+      const own = Object.fromEntries(Object.entries(m).map(([name, material]) => [name, material.clone()])) as unknown as Lively;
+      own.eye.color.copy(eyeColor);
+      const swap = new Map<unknown, THREE.Material>(Object.entries(m).map(([name, material]) => [material, own[name as keyof Lively]]));
+      const twin = root.clone(true);
+      twin.traverse((part) => {
+        if (part instanceof THREE.Mesh) part.material = swap.get(part.material) ?? part.material;
+      });
+      return rig(twin, own);
     },
   };
+}
+
+/** ชิ้นส่วนที่ทำให้แต่ละแบบเงาไม่เหมือนกัน จำได้ตั้งแต่ยังไกล ต้องไม่ล้นขนาดที่ยิงโดน */
+function dress(look: DroneLook, kit: Kit, { shell, frame, metal, glass, eye }: Record<'shell' | 'frame' | 'metal' | 'glass' | 'eye', THREE.Material>): void {
+  const both = (points: XY[], thickness: number, bevel: number, material: THREE.Material, place: (g: THREE.BufferGeometry, side: 1 | -1) => THREE.BufferGeometry, radius = 0.012) => {
+    kit.add(place(slab(outline(points, radius), thickness, bevel), 1), material);
+    kit.add(place(slab(outline(mirrored(points), radius), thickness, bevel), -1), material);
+  };
+  if (look === 'swift') {
+    // ครีบหางคู่กางเฉียง ปีกลู่หลัง และจมูกแหลม
+    both([[0.06, 0], [0.12, 0], [0.24, 0.17], [0.17, 0.19]], 0.018, 0.005, shell, (g) => g.rotateX(-0.5).translate(0, 0.12, -0.22));
+    both([[0.165, 0.16], [0.225, 0.145], [0.24, 0.17], [0.17, 0.19]], 0.022, 0.005, eye, (g) => g.rotateX(-0.5).translate(0, 0.12, -0.22), 0.006);
+    both([[0.14, 0.12], [0.34, -0.3], [0.44, -0.42], [0.4, -0.24], [0.16, 0.24]], 0.022, 0.006, frame, (g) => g.rotateX(-Math.PI / 2).translate(0, -0.05, 0));
+    kit.add(new THREE.ConeGeometry(0.05, 0.16, 6).rotateX(Math.PI / 2), frame, 0, -0.145, 0.3);
+  }
+  if (look === 'heavy' || look === 'boss') {
+    // โล่เฉียงสองข้างหัว ลำกล้องคู่ใต้ท้อง และเกราะหลัง
+    both([[0.2, -0.17], [0.36, -0.13], [0.43, 0.02], [0.4, 0.15], [0.26, 0.19], [0.2, 0.08]], 0.05, 0.013, shell, (g, side) => g.rotateY(side * 0.32).translate(side * 0.02, 0, 0.41));
+    both([[0.24, -0.11], [0.35, -0.085], [0.395, 0.015], [0.375, 0.095], [0.28, 0.125], [0.24, 0.05]], 0.02, 0.006, frame, (g, side) => g.rotateY(side * 0.32).translate(side * 0.034, 0, 0.445));
+    both([[0.26, -0.012], [0.36, 0.004], [0.36, 0.022], [0.26, 0.006]], 0.012, 0.003, eye, (g, side) => g.rotateY(side * 0.32).translate(side * 0.038, 0, 0.458), 0.003);
+    for (const side of [1, -1]) {
+      kit.add(new RoundedBoxGeometry(0.07, 0.075, 0.24, 2, 0.012), frame, side * 0.095, -0.17, 0.2);
+      kit.add(new THREE.CylinderGeometry(0.021, 0.021, 0.24, 20).rotateX(Math.PI / 2), metal, side * 0.095, -0.17, 0.4);
+      kit.add(new THREE.CylinderGeometry(0.031, 0.031, 0.06, 20).rotateX(Math.PI / 2), frame, side * 0.095, -0.17, 0.5);
+      kit.add(new THREE.CylinderGeometry(0.017, 0.017, 0.064, 16).rotateX(Math.PI / 2), glass, side * 0.095, -0.17, 0.5);
+      kit.add(new RoundedBoxGeometry(0.05, 0.06, 0.3, 2, 0.012), shell, side * 0.2, 0.12, -0.08);
+    }
+  }
+  if (look === 'boss') {
+    // มงกุฎห้าแฉก ปืนใหญ่บนไหล่ และไฟแถวบนคิ้ว
+    const crown: XY[] = [[-0.2, 0], [0.2, 0], [0.235, 0.14], [0.12, 0.07], [0.07, 0.165], [0, 0.09], [-0.07, 0.165], [-0.12, 0.07], [-0.235, 0.14]];
+    kit.add(slab(outline(crown, 0.008), 0.045, 0.01).rotateX(-0.22), frame, 0, 0.13, 0.17);
+    kit.add(slab(outline(crown.map(([x, y]): XY => [x * 0.86, y * 0.8 + 0.008]), 0.006), 0.05, 0.008).rotateX(-0.22), shell, 0, 0.13, 0.178);
+    for (let i = -2; i <= 2; i++) kit.add(new RoundedBoxGeometry(0.026, 0.012, 0.012, 1, 0.004), eye, i * 0.043, 0.122, 0.34);
+    for (const side of [1, -1]) {
+      kit.add(new RoundedBoxGeometry(0.1, 0.1, 0.26, 3, 0.02), shell, side * 0.36, 0.17, 0.02);
+      kit.add(new RoundedBoxGeometry(0.106, 0.02, 0.2, 2, 0.006), frame, side * 0.36, 0.19, 0.02);
+      kit.add(new THREE.CylinderGeometry(0.034, 0.034, 0.26, 24).rotateX(Math.PI / 2), metal, side * 0.36, 0.165, 0.26);
+      kit.add(new THREE.CylinderGeometry(0.046, 0.042, 0.07, 8).rotateX(Math.PI / 2), frame, side * 0.36, 0.165, 0.38);
+      kit.add(new THREE.CylinderGeometry(0.026, 0.026, 0.074, 20).rotateX(Math.PI / 2), eye, side * 0.36, 0.165, 0.38);
+    }
+  }
 }

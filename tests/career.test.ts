@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest';
+import { CONFIG } from '../src/config';
+import { addRound, addWaves, levelOf, NEW_CAREER, newSkins, parseCareer, rankOf, share, skinLevel } from '../src/core/career';
+import type { Score } from '../src/core/rules';
+import { SKINS, type Skin } from '../src/settings';
+
+const { career: C } = CONFIG;
+const score = (part: Partial<Score> = {}): Score => ({ kills: 3, outs: 1, points: 3, damage: 1500, shots: 100, hits: 60, heads: 5, took: [], ...part });
+
+describe('เลเวล', () => {
+  it('เริ่มที่ 1 และขึ้นเมื่อครบพอดี', () => {
+    expect(levelOf(0)).toEqual({ level: 1, rank: 'ฝึกหัด', into: 0, need: C.base });
+    expect(levelOf(C.base - 1).level).toBe(1);
+    expect(levelOf(C.base)).toMatchObject({ level: 2, into: 0, need: C.base + C.grow });
+  });
+
+  it('แต้มมากขึ้น เลเวลไม่ลดลง และหยุดที่เลเวลสูงสุด', () => {
+    let last = 1;
+    for (let xp = 0; xp < 100_000; xp += 137) {
+      const { level, into, need } = levelOf(xp);
+      expect(level).toBeGreaterThanOrEqual(last);
+      expect(into).toBeLessThanOrEqual(need);
+      last = level;
+    }
+    expect(levelOf(1e9)).toMatchObject({ level: C.maxLevel, rank: 'ตำนาน' });
+    expect(levelOf(1e9).into).toBe(levelOf(1e9).need);
+  });
+
+  it('ยศเปลี่ยนตรงเลเวลที่กำหนด', () => {
+    for (const [from, name] of C.ranks) {
+      expect(rankOf(from)).toBe(name);
+      if (from > 1) expect(rankOf(from - 1)).not.toBe(name);
+    }
+  });
+
+  it('สีเดิมใช้ได้เลย สีใหม่ปลดตามเลเวล', () => {
+    for (const skin of ['white', 'black', 'sand', 'orange'] as const) expect(skinLevel(skin)).toBe(1);
+    const locked = Object.keys(C.skins) as Skin[];
+    for (const skin of locked) expect(Object.hasOwn(SKINS, skin)).toBe(true);
+    const [first, second] = locked as [Skin, Skin];
+    expect(newSkins(skinLevel(first) - 1, skinLevel(first))).toEqual([first]);
+    expect(newSkins(1, skinLevel(second))).toEqual([first, second]);
+    expect(newSkins(skinLevel(first), skinLevel(first))).toEqual([]);
+  });
+});
+
+describe('สถิติ', () => {
+  it('จบห้อง: ชนะได้มากกว่าแพ้ และสถิติบวกต่อกัน', () => {
+    const lost = addRound(NEW_CAREER, score(), false);
+    const won = addRound(NEW_CAREER, score(), true);
+    expect(won.xp - lost.xp).toBe(C.xp.win);
+    expect(lost).toMatchObject({ rounds: 1, wins: 0, kills: 3, outs: 1, shots: 100, hits: 60, heads: 5, damage: 1500 });
+    expect(addRound(won, score(), true)).toMatchObject({ rounds: 2, wins: 2, kills: 6, xp: won.xp * 2 });
+  });
+
+  it('ไม่ยิงเลย ไม่ได้ค่าประสบการณ์', () => {
+    expect(addRound(NEW_CAREER, score({ kills: 0, damage: 0, shots: 0, hits: 0, heads: 0 }), true)).toMatchObject({ xp: 0, rounds: 1, wins: 1 });
+  });
+
+  it('โดรนบุก: เก็บสถิติสูงสุดแยกกัน และไม่ลดลง', () => {
+    const run = { waves: 4, score: 5400, downed: 27, shots: 90, hits: 50, heads: 9, damage: 2000 };
+    const first = addWaves(NEW_CAREER, run);
+    expect(first).toMatchObject({ xp: Math.round(5400 / C.xp.waveScore), runs: 1, bestScore: 5400, bestWave: 4, drones: 27, shots: 90, rounds: 0 });
+    expect(addWaves(first, { ...run, waves: 5, score: 1200 })).toMatchObject({ runs: 2, bestScore: 5400, bestWave: 5 });
+  });
+
+  it('อ่านที่บันทึกไว้ได้ และทนข้อมูลเสีย', () => {
+    const saved = addRound(NEW_CAREER, score(), true);
+    expect(parseCareer(JSON.stringify(saved))).toEqual(saved);
+    for (const raw of [null, '', '{oops', 'null', '[]', '7']) expect(parseCareer(raw)).toEqual(NEW_CAREER);
+    expect(parseCareer('{"xp":-5,"wins":"3","kills":2.5,"shots":1e99,"hits":12,"extra":1}')).toEqual({ ...NEW_CAREER, hits: 12 });
+  });
+
+  it('เปอร์เซ็นต์', () => {
+    expect(share(1, 3)).toBe('33%');
+    expect(share(0, 0)).toBe('-');
+  });
+});

@@ -1,4 +1,6 @@
 import { CONFIG } from './config';
+import { career, record } from './career';
+import { addRound, levelOf } from './core/career';
 import type { GunView } from './gun/view';
 import { createRoom, joinRoom, RoomError, type Room } from './net/room';
 import type { RoomBooth } from './room-booth';
@@ -113,8 +115,13 @@ export class RoomFlow {
       },
     };
     if (room.isHost) room.setRules(settings.rules);
+    this.tellLevel(room);
     this.showLobby(room);
     this.follow();
+  }
+
+  private tellLevel(room: Room): void {
+    room.setLevel(levelOf(career.xp).level);
   }
 
   /** ให้หน้าจอตรงกับสถานะห้อง */
@@ -132,12 +139,15 @@ export class RoomFlow {
     if (this.booth && this.timer === undefined) {
       this.booth.finish();
       const result = room.state;
+      const mine = result.players.find((p) => p.id === room.me)?.score;
+      // ออกกันหมดก่อนเริ่มยิงไม่นับ
+      const progress = result.winners && mine ? record((now) => addRound(now, mine, result.winners!.includes(room.me))) : null;
+      if (progress) this.tellLevel(room);
       this.timer = setTimeout(() => {
         this.timer = undefined;
         this.booth = null;
         this.host.closeGame();
-        // ออกกันหมดก่อนเริ่มยิง ไม่มีอะไรให้สรุป
-        if (result.winners) this.host.show(resultScreen(result, room.me, () => this.showLobby(room)));
+        if (progress) this.host.show(resultScreen(result, room.me, progress, () => this.showLobby(room)));
         else this.showLobby(room);
       }, CONFIG.room.resultMs);
     }
