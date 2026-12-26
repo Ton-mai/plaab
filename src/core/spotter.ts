@@ -142,15 +142,17 @@ export class Spotter {
 
   /** ยังไม่รู้ว่าใคร แต่น่าจะไม่ใช่ผู้เล่น */
   outsider(trackId: number, now: number): boolean {
-    return this.verdict(trackId, now).id === null && this.likely(trackId, now) === null;
+    const { id, odds } = this.verdict(trackId, now);
+    const player = total(odds);
+    return id === null && player > 0 && 1 - player >= CONFIG.recognition.outsider;
   }
 
-  /** ผู้เล่นที่น่าจะใช่ที่สุดแม้ยังไม่มั่นใจ null คือน่าจะเป็นคนนอก undefined คือยังไม่มีข้อมูล */
+  /** ผู้เล่นที่น่าจะใช่ที่สุดแม้ยังไม่มั่นใจ null คือแทบแน่ใจว่าเป็นคนนอก undefined คือยังไม่มีข้อมูล */
   likely(trackId: number, now: number): number | null | undefined {
     const { odds } = this.verdict(trackId, now);
-    const player = odds.reduce((sum, x) => sum + x, 0);
+    const player = total(odds);
     if (player <= 0) return undefined;
-    return 1 - player >= CONFIG.recognition.outsider ? null : this.ids[odds.indexOf(Math.max(...odds))]!;
+    return 1 - player >= CONFIG.recognition.surelyOutsider ? null : this.ids[odds.indexOf(Math.max(...odds))]!;
   }
 
   forget(trackIds: readonly number[]): void {
@@ -172,3 +174,5 @@ export class Spotter {
 }
 
 const short = (x: number) => Math.round(x * 1000) / 1000;
+
+const total = (odds: readonly number[]): number => odds.reduce((sum, x) => sum + x, 0);

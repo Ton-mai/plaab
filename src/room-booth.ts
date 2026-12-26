@@ -276,8 +276,7 @@ export class RoomBooth implements Booth {
   private settle(shot: number, result: ShotResult, firedAt: number): void {
     if (result.hit) this.room.claim(shot, result.targetId, result.zone);
     else if (result.reason === 'unsure' && result.zone) {
-      const open = { shot, trackId: -result.targetId!, zone: result.zone, clear: result.clear ?? false, firedAt };
-      this.waiting.add(open, performance.now(), this.watcher.gapMs);
+      this.waiting.add({ shot, trackId: -result.targetId!, zone: result.zone, firedAt }, performance.now(), this.watcher.gapMs);
     } else {
       const player = result.reason === 'already-out' ? this.player(result.targetId ?? 0) : undefined;
       this.hud.say(player ? this.refusal(player) : 'พลาด');

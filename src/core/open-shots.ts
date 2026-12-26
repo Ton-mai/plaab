@@ -6,8 +6,6 @@ export interface OpenShot {
   shot: number;
   trackId: number;
   zone: Zone;
-  /** เล็งทับตัวตรง ๆ ไม่ใช่แค่เฉียด */
-  clear: boolean;
   firedAt: number;
 }
 
@@ -20,25 +18,25 @@ interface Pending extends OpenShot {
 }
 
 /** who คือผู้เล่นที่โดน null คือไม่ลดเลือดใคร */
-export interface ClosedShot extends OpenShot {
+export interface ClosedShot extends Pick<OpenShot, 'shot' | 'zone'> {
   who: number | null;
 }
 
 export interface Naming {
   /** มั่นใจแล้วว่าเป็นใคร */
   sure(trackId: number): number | null;
-  /** คนที่น่าจะใช่ที่สุด null คือน่าจะเป็นคนนอก undefined คือยังไม่มีข้อมูล */
+  /** คนที่น่าจะใช่ที่สุด null คือเป็นคนนอก undefined คือยังไม่มีข้อมูล */
   likely(trackId: number): number | null | undefined;
 }
 
 /**
  * รอหลักฐานหลังยิงอีกครู่เดียวก่อนตัดสิน
- * เล็งทับตัวตรง ๆ ต้องโดนใครสักคน เว้นแต่น่าจะเป็นคนนอก ถ้าแค่เฉียดแล้วไม่รู้ว่าใคร ไม่ลดเลือดใคร
+ * เป้าอยู่บนตัวหรือเฉียดตัวใครแล้วต้องโดนซักคน ผิดคนบ้างดีกว่ายิงแล้วเงียบ เว้นแต่เกมแทบแน่ใจว่าเขาไม่ใช่ผู้เล่น
  */
 export class OpenShots {
   private list: Pending[] = [];
 
-  constructor(private readonly cfg: Pick<typeof CONFIG.room, 'claimWaitMs' | 'claimMs' | 'travelMs' | 'guessMs' | 'waitGaps'> = CONFIG.room) {}
+  constructor(private readonly cfg: Record<'claimWaitMs' | 'claimMs' | 'travelMs' | 'guessMs' | 'waitGaps', number> = CONFIG.room) {}
 
   /** gapMs คือตรวจจับห่างกันเท่าไร เครื่องช้าต้องรอนานขึ้นกว่าจะได้หลักฐานเท่ากัน */
   add(open: OpenShot, now: number, gapMs: number): void {
@@ -46,7 +44,7 @@ export class OpenShots {
     const extra = gapMs * waitGaps;
     // ต้องแจ้งให้ถึงก่อนเจ้าของห้องเลิกรอ
     const until = Math.min(now + claimWaitMs + extra, open.firedAt + claimMs - travelMs);
-    const guessAt = open.clear ? Math.min(open.firedAt + guessMs + extra, until) : Infinity;
+    const guessAt = guessMs < claimMs ? Math.min(open.firedAt + guessMs + extra, until) : Infinity;
     this.list.push({ ...open, guessAt, until, likely: null });
   }
 
@@ -57,10 +55,10 @@ export class OpenShots {
       // เดินออกนอกจอไปแล้วก็ยังใช้ที่รู้ล่าสุดได้
       const likely = naming.likely(p.trackId);
       if (likely !== undefined) p.likely = likely;
-      const who = naming.sure(p.trackId) ?? (now >= p.guessAt ? p.likely : null);
+      const guess = now >= p.guessAt ? p.likely : null;
+      const who = naming.sure(p.trackId) ?? guess;
       if (who === null && now < p.until) return true;
-      const { shot, trackId, zone, clear, firedAt } = p;
-      closed.push({ shot, trackId, zone, clear, firedAt, who });
+      closed.push({ shot: p.shot, zone: p.zone, who });
       return false;
     });
     return closed;
