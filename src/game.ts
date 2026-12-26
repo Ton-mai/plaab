@@ -14,8 +14,8 @@ const SAVER_TIP = 'จอช้า ลองปิดโหมดประหย
 
 /** ปืน ปุ่ม และลูปเกมที่ทุกโหมดใช้ร่วมกัน เป้าเป็นหน้าที่ของ Booth */
 export class Game {
-  private readonly weapon: Weapon;
-  private readonly spec: GunSpec;
+  private weapon: Weapon;
+  private spec: GunSpec;
   private readonly listeners = new AbortController();
 
   private raf = 0;
@@ -45,7 +45,7 @@ export class Game {
   onScreen: ((now: number, zoom: number, aim: number) => void) | null = null;
 
   constructor(
-    private readonly gun: GunId,
+    private gun: GunId,
     private readonly hud: Hud,
     private readonly overlay: Overlay,
     private readonly booth: Booth,
@@ -68,6 +68,7 @@ export class Game {
       { signal },
     );
     hud.reloadButton.addEventListener('pointerdown', (e) => press(e, () => this.reload()), { signal });
+    hud.skillButton.addEventListener('pointerdown', (e) => press(e, () => this.cast()), { signal });
     // กดค้างเพื่อเล็ง จับนิ้วไว้กับปุ่ม นิ้วเลื่อนออกนอกปุ่มก็ยังเล็งอยู่จนกว่าจะปล่อย
     hud.aimButton.addEventListener(
       'pointerdown',
@@ -141,6 +142,7 @@ export class Game {
       e.preventDefault();
       this.pull();
     } else if (e.code === 'KeyR') this.reload();
+    else if (e.code === 'KeyE') this.cast();
     else if (e.code === 'KeyQ') this.setAiming(true);
     else if (e.code === 'Escape') this.onPause();
   }
@@ -285,6 +287,21 @@ export class Game {
     this.weapon.refill();
   }
 
+  /** ไต่ปืน: ได้กระบอกใหม่กระสุนเต็ม ต้องปล่อยไกแล้วกดใหม่ */
+  setGun(gun: GunId): void {
+    this.gun = gun;
+    this.spec = GUNS[gun];
+    this.weapon = new Weapon(this.spec);
+    this.held = false;
+    this.hud.setGun(gun);
+    this.sound.cue('rack', 120, gun);
+    this.sound.cue('charge', 260, gun);
+  }
+
+  private cast(): void {
+    if (this.running) this.booth.cast?.();
+  }
+
   private reload(): void {
     const missing = this.spec.magazine - this.weapon.ammo;
     if (!this.running || !this.weapon.reload(performance.now())) return;
@@ -332,7 +349,7 @@ export class Game {
   }
 
   private tellScreen(now: number): void {
-    this.onScreen?.(now, this.zoom, (this.zoom - 1) / (this.spec.zoom - 1));
+    this.onScreen?.(now, this.zoom, Math.min(1, (this.zoom - 1) / (this.spec.zoom - 1)));
   }
 
   /** สรุปสั้น ๆ ในหน้าพัก ผู้เล่นแคปจอมาถามได้ */

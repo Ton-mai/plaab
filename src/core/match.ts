@@ -1,7 +1,8 @@
 import { CONFIG } from '../config';
 import { GUNS, type GunId } from './guns';
-import { leader, newScore, sideOf, smallerTeam, type Rules, type Score, type Team } from './rules';
+import { leader, newScore, sideOf, smallerTeam, tidyRules, wantedOf, type Rules, type Score, type Team } from './rules';
 import type { Zone } from './shooting';
+import { SKILLS, type SkillId } from './skills';
 import { Weapon } from './weapon';
 
 /** loading: รอทุกเครื่องเปิดกล้อง */
@@ -10,8 +11,14 @@ export type Phase = 'lobby' | 'loading' | 'countdown' | 'playing';
 export interface PlayerView {
   id: number;
   name: string;
-  /** ปืนที่เลือก เปลี่ยนได้เฉพาะในห้องรอ */
+  /** ปืนที่ถืออยู่ เลือกได้เฉพาะในห้องรอ ระหว่างไต่ปืนเจ้าของห้องเป็นคนเปลี่ยนให้ */
   gun: GunId;
+  /** สกิลที่เลือก เกจ 0-1 และกำลังได้ผลอีกนานเท่าไร */
+  skill: SkillId;
+  charge: number;
+  skillInMs: number;
+  /** เลเวลที่เครื่องของเขาบอกมา ใช้โชว์ยศเท่านั้น */
+  level: number;
   /** ใช้เฉพาะตอนเล่นเป็นทีม */
   team: Team;
   /** เครื่องบอกทิศได้ ต้องมีทุกเครื่องจึงเริ่มเกมได้ */
@@ -40,14 +47,19 @@ export interface Snapshot {
   round: number;
   /** คนที่ชนะเกมล่าสุด ว่างคือเสมอ null คือยังไม่เคยเล่นจบ */
   winners: number[] | null;
+  /** ล่าค่าหัว: คนที่มีค่าหัวอยู่ */
+  wanted: number | null;
   /** แต้มของแต่ละทีม นับรวมคนที่ออกไปแล้ว */
   teamKills: [number, number];
   players: PlayerView[];
 }
 
 export type MatchEvent =
-  /** agoMs: เหนี่ยวไกไปนานเท่านี้แล้วก่อนรู้ว่าโดนใคร */
-  | { type: 'shot'; by: number; target: number; zone: Zone; damage: number; hp: number; agoMs: number }
+  /** agoMs: เหนี่ยวไกไปนานเท่านี้แล้วก่อนรู้ว่าโดนใคร points: ได้กี่แต้ม เมื่อเก็บได้ */
+  | { type: 'shot'; by: number; target: number; zone: Zone; damage: number; hp: number; agoMs: number; points: number }
+  /** ใช้สกิล และยิงใส่คนที่เปิดโล่อยู่ */
+  | { type: 'skill'; by: number; skill: SkillId }
+  | { type: 'blocked'; by: number; target: number }
   /** เก็บกล่องยาได้ ส่งให้คนเก็บคนเดียว */
   | { type: 'healed'; by: number; amount: number }
   /** นัดนี้ไม่นับ ส่งให้คนยิงคนเดียวเพื่อปรับกระสุนให้ตรง */
@@ -58,13 +70,27 @@ export type StartProblem = 'few' | 'compass' | 'teams' | null;
 
 /** ใช้ก่อนที่ผู้เล่นจะบอกว่าเลือกอะไร */
 const DEFAULT_GUN: GunId = 'rifle';
+const DEFAULT_SKILL: SkillId = 'shield';
 
-interface Player extends Omit<PlayerView, 'backInMs' | 'safeInMs'> {
+/** เหตุการณ์ที่ทุกเครื่องต้องรู้ ที่เหลือส่งให้เจ้าตัวคนเดียว */
+export const isPublic = ({ type }: MatchEvent): boolean => type === 'shot' || type === 'skill' || type === 'blocked';
+
+/** นัดที่ยิงไปแล้ว ดาเมจคิดตามปืนและสกิลตอนเหนี่ยวไก */
+interface Fired {
+  at: number;
+  gun: GunId;
+  times: number;
+}
+
+interface Player extends Omit<PlayerView, 'backInMs' | 'safeInMs' | 'skillInMs'> {
   /** กุญแจกลับเข้าห้องหลังหลุด รู้เฉพาะเจ้าตัวกับเจ้าของห้อง */
   token: string;
+  /** ปืนที่เจ้าตัวเลือกไว้ */
+  picked: GunId;
   weapon: Weapon;
-  /** นัดที่ยิงแล้วแต่เครื่องคนยิงยังไม่รู้ว่าโดนใคร: เลขนัดกับเวลายิง */
-  open: Map<number, number>;
+  /** นัดที่ยิงแล้วแต่เครื่องคนยิงยังไม่รู้ว่าโดนใคร ตามเลขนัด */
+  open: Map<number, Fired>;
+  skillUntil: number;
   backAt: number;
   safeUntil: number;
   /** กล่องยาใบถัดไปมาได้ตั้งแต่เวลานี้ */
@@ -77,12 +103,13 @@ interface Player extends Omit<PlayerView, 'backInMs' | 'safeInMs'> {
 export class Match {
   private players: Player[] = [];
   private phase: Phase = 'lobby';
-  private rules: Rules = { minutes: 0, teams: false };
+  private rules: Rules = { mode: 'classic', minutes: 0, teams: false };
   private startsAt = 0;
   private endsAt = 0;
   private round = 0;
   private winners: number[] | null = null;
   private teamKills: [number, number] = [0, 0];
+  private wanted: number | null = null;
   private nextId = 1;
   private events: MatchEvent[] = [];
 
@@ -101,13 +128,13 @@ export class Match {
     if (this.players.length >= this.cfg.maxPlayers) return { refused: 'full' };
     const id = this.nextId++;
     this.players.push({
-      id, token, name: this.freeName(name, id), gun: DEFAULT_GUN, team: smallerTeam(this.players), compass: false, online: true, ready: false, offlineSince: now, left: false, ...this.fresh(DEFAULT_GUN),
+      id, token, name: this.freeName(name, id), picked: DEFAULT_GUN, skill: DEFAULT_SKILL, level: 1, team: smallerTeam(this.players), compass: false, online: true, ready: false, offlineSince: now, left: false, ...this.fresh(DEFAULT_GUN),
     });
     return { id };
   }
 
   setRules(rules: Rules): void {
-    if (this.phase === 'lobby') this.rules = { ...rules };
+    if (this.phase === 'lobby') this.rules = tidyRules(rules);
   }
 
   setCompass(id: number, works: boolean): void {
@@ -117,7 +144,17 @@ export class Match {
 
   setGun(id: number, gun: GunId): void {
     const p = this.find(id);
-    if (p && this.phase === 'lobby') p.gun = gun;
+    if (p && this.phase === 'lobby') p.gun = p.picked = gun;
+  }
+
+  setSkill(id: number, skill: SkillId): void {
+    const p = this.find(id);
+    if (p && this.phase === 'lobby') p.skill = skill;
+  }
+
+  setLevel(id: number, level: number): void {
+    const p = this.find(id);
+    if (p) p.level = level;
   }
 
   setTeam(id: number, team: Team): void {
@@ -140,7 +177,9 @@ export class Match {
     p.online = false;
     p.hp = 0;
     p.kit = false;
+    p.skillUntil = 0;
     if (this.phase === 'lobby') this.players = this.players.filter((q) => q !== p);
+    this.price();
     this.settle();
   }
 
@@ -151,10 +190,11 @@ export class Match {
   start(now: number): boolean {
     if (this.phase !== 'lobby' || this.startProblem()) return false;
     this.players = this.players.filter((p) => p.online);
-    for (const p of this.players) Object.assign(p, this.fresh(p.gun), { ready: false });
+    for (const p of this.players) Object.assign(p, this.fresh(this.rules.mode === 'ladder' ? this.cfg.ladder[0] : p.picked), { ready: false });
     this.round += 1;
     this.winners = null;
     this.teamKills = [0, 0];
+    this.wanted = null;
     this.phase = 'loading';
     this.startsAt = now + this.cfg.readyMs;
     return true;
@@ -185,43 +225,91 @@ export class Match {
     shooter.score.shots += 1;
     // เริ่มยิงเมื่อไร เลิกกันยิงเมื่อนั้น
     shooter.safeUntil = 0;
+    const fired: Fired = { at: now, gun: shooter.gun, times: this.using(shooter, 'surge', now) ? CONFIG.skills.times : 1 };
     if (target === null) {
-      for (const [n, at] of shooter.open) if (now - at > this.cfg.claimMs) shooter.open.delete(n);
-      shooter.open.set(shot, now);
-    } else this.hurt(shooter, target, zone, now, now);
+      for (const [n, { at }] of shooter.open) if (now - at > this.cfg.claimMs) shooter.open.delete(n);
+      shooter.open.set(shot, fired);
+    } else this.hurt(shooter, target, zone, fired, now);
   }
 
   /** นัดที่ยิงไปแล้วเพิ่งรู้ว่าโดนใคร ใช้ได้ครั้งเดียวต่อนัด */
   claim(id: number, shot: number, target: number, zone: Zone, now: number): void {
     this.tick(now);
     const shooter = this.find(id);
-    const firedAt = shooter?.open.get(shot);
-    if (!shooter || firedAt === undefined) return;
+    const fired = shooter?.open.get(shot);
+    if (!shooter || !fired) return;
     shooter.open.delete(shot);
-    if (this.phase === 'playing' && now - firedAt <= this.cfg.claimMs) this.hurt(shooter, target, zone, firedAt, now);
+    if (this.phase === 'playing' && now - fired.at <= this.cfg.claimMs) this.hurt(shooter, target, zone, fired, now);
   }
 
-  private hurt(shooter: Player, target: number, zone: Zone, firedAt: number, now: number): void {
+  private hurt(shooter: Player, target: number, zone: Zone, fired: Fired, now: number): void {
     const victim = this.find(target);
     if (!victim || victim.hp <= 0 || now < victim.safeUntil || sideOf(victim, this.rules) === sideOf(shooter, this.rules)) return;
-    const damage = GUNS[shooter.gun][zone];
+    if (this.using(victim, 'shield', now)) {
+      this.events.push({ type: 'blocked', by: shooter.id, target: victim.id });
+      return;
+    }
+    const damage = GUNS[fired.gun][zone] * fired.times;
     const { score } = shooter;
     score.hits += 1;
     if (zone === 'head') score.heads += 1;
-    score.damage += Math.min(damage, victim.hp);
+    const lost = Math.min(damage, victim.hp);
+    score.damage += lost;
+    this.fill(shooter, lost);
+    this.fill(victim, lost * CONFIG.skills.takenShare);
     victim.hp = Math.max(0, victim.hp - damage);
-    this.events.push({ type: 'shot', by: shooter.id, target: victim.id, zone, damage, hp: victim.hp, agoMs: Math.round(now - firedAt) });
+    const points = victim.hp > 0 ? 0 : victim.id === this.wanted ? this.cfg.bountyPoints : 1;
+    this.events.push({ type: 'shot', by: shooter.id, target: victim.id, zone, damage, hp: victim.hp, agoMs: Math.round(now - fired.at), points });
     if (victim.hp > 0) return;
     victim.score.outs += 1;
     victim.kit = false;
+    victim.skillUntil = 0;
     victim.backAt = now + this.cfg.backMs;
     score.kills += 1;
-    this.teamKills[shooter.team] += 1;
+    score.points += points;
+    this.teamKills[shooter.team] += points;
     const before = score.took.find(([who]) => who === victim.id);
     if (before) before[1] += 1;
     else score.took.push([victim.id, 1]);
+    this.price();
+    if (this.rules.mode === 'ladder') this.climb(shooter);
     this.settle();
   }
+
+  /** ไต่ปืน: เก็บได้แล้วขึ้นกระบอกถัดไป ครบทุกกระบอกชนะ */
+  private climb(p: Player): void {
+    const next = this.cfg.ladder[p.score.points];
+    if (!next) return this.finish(sideOf(p, this.rules));
+    p.gun = next;
+    p.weapon = this.newWeapon(next);
+  }
+
+  /** ล่าค่าหัว: ตั้งค่าหัวคนที่แต้มนำ */
+  private price(): void {
+    if (this.phase === 'playing' && this.rules.mode === 'bounty') this.wanted = wantedOf(this.players.filter((p) => !p.left), this.wanted);
+  }
+
+  // ---- สกิล ----
+
+  /** กดใช้สกิล ต้องเกจเต็ม */
+  cast(id: number, now: number): void {
+    this.tick(now);
+    const p = this.find(id);
+    if (!p || this.phase !== 'playing' || p.hp <= 0 || p.charge < 1) return;
+    p.charge = 0;
+    p.skillUntil = now + SKILLS[p.skill].ms;
+    this.events.push({ type: 'skill', by: id, skill: p.skill });
+  }
+
+  private using(p: Player, skill: SkillId, now: number): boolean {
+    return p.skill === skill && now < p.skillUntil;
+  }
+
+  private fill(p: Player, damage: number): void {
+    p.charge = Math.min(1, p.charge + damage / CONFIG.skills.fill);
+  }
+
+  // ---- รีโหลดและกล่องยา ----
 
   reload(id: number, now: number): void {
     this.find(id)?.weapon.reload(now);
@@ -298,17 +386,20 @@ export class Match {
   }
 
   snapshot(now: number): Snapshot {
-    const { phase, rules, round, winners, teamKills } = this;
+    const { phase, rules, round, winners, wanted, teamKills } = this;
     const until = (time: number, when: boolean) => (when ? Math.max(0, time - now) : 0);
     return {
-      phase, rules, round, winners,
+      phase, rules, round, winners, wanted,
       teamKills: [...teamKills],
       startsInMs: until(this.startsAt, phase === 'countdown'),
       endsInMs: until(this.endsAt, phase === 'playing' && this.timed),
-      players: this.players.map(({ id, name, gun, team, compass, hp, kit, score, online, ready, left, backAt, safeUntil }) => ({
-        id, name, gun, team, compass, hp, kit, online, ready,
+      players: this.players.map(({ id, name, gun, skill, charge, level, team, compass, hp, kit, score, online, ready, left, backAt, safeUntil, skillUntil }) => ({
+        id, name, gun, skill, level, team, compass, hp, kit, online, ready,
+        // ปัดลงเสมอ จะได้ไม่ขึ้นว่าเต็มก่อนเต็มจริง
+        charge: Math.floor(charge * 100) / 100,
         backInMs: until(backAt, phase === 'playing' && this.timed && hp <= 0 && !left),
         safeInMs: until(safeUntil, phase === 'playing'),
+        skillInMs: until(skillUntil, phase === 'playing'),
         score: { ...score, took: score.took.map(([who, count]) => [who, count]) },
       })),
     };
@@ -333,7 +424,9 @@ export class Match {
     // ออกกันหมดก่อนเริ่มยิง ไม่นับผล
     this.winners = this.phase === 'playing' ? here.filter((p) => sideOf(p, this.rules) === side).map((p) => p.id) : null;
     this.phase = 'lobby';
+    this.wanted = null;
     this.players = here;
+    for (const p of here) p.gun = p.picked;
   }
 
   private find(id: number): Player | undefined {
@@ -341,8 +434,8 @@ export class Match {
   }
 
   /** ทุกอย่างที่เริ่มใหม่ทุกรอบ */
-  private fresh(gun: GunId): Pick<Player, 'hp' | 'weapon' | 'open' | 'backAt' | 'safeUntil' | 'kit' | 'kitAt' | 'score'> {
-    return { hp: CONFIG.damage.maxHp, weapon: this.newWeapon(gun), open: new Map(), backAt: 0, safeUntil: 0, kit: false, kitAt: 0, score: newScore() };
+  private fresh(gun: GunId): Pick<Player, 'hp' | 'gun' | 'weapon' | 'open' | 'charge' | 'skillUntil' | 'backAt' | 'safeUntil' | 'kit' | 'kitAt' | 'score'> {
+    return { gun, charge: CONFIG.skills.start, skillUntil: 0, hp: CONFIG.damage.maxHp, weapon: this.newWeapon(gun), open: new Map(), backAt: 0, safeUntil: 0, kit: false, kitAt: 0, score: newScore() };
   }
 
   private newWeapon(gun: GunId): Weapon {

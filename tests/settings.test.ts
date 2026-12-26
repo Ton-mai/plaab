@@ -3,16 +3,17 @@ import { CONFIG } from '../src/config';
 import { CAMERA_NAMES, cameraChoices, parseSettings } from '../src/settings';
 
 describe('parseSettings', () => {
-  const defaults = { gun: 'rifle', skin: 'white', sound: true, vibrate: true, debug: false, camera: 1080, name: '', rules: { minutes: 3, teams: false }, agreed: false };
+  const defaults = { gun: 'rifle', skill: 'shield', skin: 'white', sound: true, vibrate: true, debug: false, camera: 1080, name: '', rules: { mode: 'classic', minutes: 3, teams: false }, agreed: false };
   it('ว่าง เสีย หรือผิดชนิด ใช้ค่าเริ่มต้น', () => {
-    for (const raw of [null, '', '{oops', 'null', '[]', '{"skin":"toString","sound":"yes"}', '{"camera":999}', '{"camera":"2160"}', '{"gun":"bazooka"}', '{"rules":7}', '{"rules":{"minutes":99,"teams":"yes"}}']) {
+    for (const raw of [null, '', '{oops', 'null', '[]', '{"skin":"toString","sound":"yes"}', '{"camera":999}', '{"camera":"2160"}', '{"gun":"bazooka"}', '{"rules":7}', '{"skill":"fly","rules":{"mode":"zombie"}}', '{"rules":{"minutes":99,"teams":"yes"}}']) {
       expect(parseSettings(raw)).toEqual(defaults);
     }
   });
   it('อ่านค่าที่บันทึกไว้', () => {
     expect(parseSettings('{"skin":"black","sound":false}')).toEqual({ ...defaults, skin: 'black', sound: false });
     expect(parseSettings('{"camera":2160,"gun":"sniper"}')).toMatchObject({ camera: 2160, gun: 'sniper' });
-    expect(parseSettings('{"rules":{"minutes":0,"teams":true}}').rules).toEqual({ minutes: 0, teams: true });
+    expect(parseSettings('{"rules":{"minutes":0,"teams":true}}').rules).toEqual({ mode: 'classic', minutes: 0, teams: true });
+    expect(parseSettings('{"skill":"radar","rules":{"mode":"bounty","minutes":5,"teams":true}}')).toMatchObject({ skill: 'radar', rules: { mode: 'bounty', minutes: 5, teams: true } });
   });
   it('จำว่าตกลงแล้วและจำเลนส์ที่เลือกไว้', () => {
     expect(parseSettings('{"agreed":true,"lens":"back-2"}')).toMatchObject({ agreed: true, lens: 'back-2' });

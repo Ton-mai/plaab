@@ -17,7 +17,7 @@ const FAILURES_BEFORE_NOTICE = 3;
 const LONELY_MS = 1500;
 
 /** ใครอยู่ตรงนี้ โหมดซ้อมกับห้องหลายเครื่องตอบต่างกัน */
-export interface Person extends Pick<OverlayTarget, 'hp' | 'reviving' | 'note'> {
+export interface Person extends Pick<OverlayTarget, 'hp' | 'reviving' | 'note' | 'power'> {
   id: number;
   name?: string;
   /** ยิงไม่เข้า: ออกแล้ว กันยิงอยู่ หรือทีมเดียวกัน */
@@ -216,7 +216,9 @@ export class PeopleWatcher {
 
   // ---- วาด ----
 
-  draw(now: number, overlay: Overlay, debug: boolean): void {
+  /** คืนคนที่มีป้ายชื่อขึ้นอยู่บนจอ */
+  draw(now: number, overlay: Overlay, debug: boolean): ReadonlySet<number> {
+    const named = new Set<number>();
     const aimed = this.judge(now);
     const visible = this.targets(now).filter((t) => t.ageMs <= this.maxAge(now));
     if (visible.length > 0) this.lastPeopleAt = now;
@@ -232,11 +234,15 @@ export class PeopleWatcher {
         aimed: aimed.hit && aimed.targetId === t.id,
         reviving: t.person.reviving,
         note: t.person.note,
+        power: t.person.power,
       };
       if (debug) overlay.hitboxes(target);
       overlay.target(target);
+      const middle = t.body.x + t.body.width / 2;
+      if (!t.unsure && middle > 0 && middle < overlay.width) named.add(t.person.id);
     }
     if (debug) this.drawSkeletons(now, overlay);
+    return named;
   }
 
   private drawSkeletons(now: number, overlay: Overlay): void {
@@ -247,6 +253,11 @@ export class PeopleWatcher {
       const pose = this.tracker.poseOf(track, now, camera);
       if (pose) overlay.skeleton(pose.map((p) => ({ ...videoToView(p, t), visibility: p.visibility })));
     }
+  }
+
+  /** ไต่ปืน: เปลี่ยนกระบอกกลางเกม */
+  setGun(gun: GunSpec): void {
+    this.options.gun = gun;
   }
 
   notice(now: number): string {

@@ -92,6 +92,8 @@ export class Recognizer {
   private outsiders = { seen: 0, all: 0, at: 0 };
   /** เห็นผู้เล่นแต่ละคนครั้งล่าสุดทางไหน ใกล้แค่ไหน */
   private readonly places = new Map<number, { bearing: number; range: number; at: number }>();
+  /** ข่าวล่าสุดว่าใครอยู่ทางไหน ทั้งที่เห็นเองและที่เครื่องอื่นบอก */
+  private readonly news = new Map<number, { bearing: number; at: number }>();
 
   constructor(
     private readonly ids: readonly number[],
@@ -132,6 +134,10 @@ export class Recognizer {
     const spans = sightings.map((s) => this.spanOf(s, now));
     const ratios = sightings.map((s, t) => senses.map((sense, i) => sense && beliefs[i]!.shifts.map((shift) => this.fit(s, sense, shift, spans[t]!))));
     const told = this.gather(senses);
+    told.forEach((spots, i) => {
+      const [x, y] = [spots.reduce((sum, p) => sum + p.x, 0), spots.reduce((sum, p) => sum + p.y, 0)];
+      if (spots.length > 0) this.news.set(this.ids[i]!, { bearing: Math.atan2(y, x), at: now });
+    });
     // คำนวณจากความจำของเฟรมก่อนให้ครบทุกคนก่อนค่อยเขียนทับ
     const updated = sightings.map((s, t): [number, Memory] => {
       const old = this.memory.get(s.trackId);
@@ -225,11 +231,19 @@ export class Recognizer {
     return place && now - place.at < this.cfg.placeMs ? place.bearing : null;
   }
 
+  /** ผู้เล่นคนนี้อยู่ทางไหน ตามข่าวที่เก่าไม่เกิน maxAgeMs null คือไม่รู้ */
+  whereIs(id: number, now: number, maxAgeMs: number): number | null {
+    const news = this.news.get(id);
+    return news && now - news.at < maxAgeMs ? news.bearing : null;
+  }
+
   private rememberPlaces(sightings: readonly Sighting[], now: number): void {
     for (const { trackId, bearing, range, seen } of sightings) {
       if (seen === false) continue;
       const { id } = this.verdicts.get(trackId)!;
-      if (id !== null) this.places.set(id, { bearing, range, at: now });
+      if (id === null) continue;
+      this.places.set(id, { bearing, range, at: now });
+      this.news.set(id, { bearing, at: now });
     }
   }
 

@@ -1,13 +1,14 @@
 import type { Booth, ShotOutcome } from './booth';
 import { CONFIG } from './config';
 import { turnBetween } from './core/geometry';
-import type { GunSpec } from './core/guns';
+import { GUNS, type GunId } from './core/guns';
 import type { MatchEvent, Phase, PlayerView } from './core/match';
 import { OpenShots } from './core/open-shots';
 import { focalLength } from './core/orientation';
 import type { Sense } from './core/recognizer';
-import { byScore, sideOf } from './core/rules';
+import { byScore, sideOf, type Mode } from './core/rules';
 import type { ShotResult, Zone } from './core/shooting';
+import { SKILLS } from './core/skills';
 import { Spotter, type Eye } from './core/spotter';
 import type { FirstAid } from './first-aid';
 import type { Sound } from './fx/audio';
@@ -47,6 +48,10 @@ export class RoomBooth implements Booth {
   /** โดนยิงมาจากทางไหน นับจากศูนย์ของเครื่องเรา */
   private threats: { from: number; at: number; bearing: number }[] = [];
   private senseToldAt = -Infinity;
+  /** ปืนที่ถืออยู่ ระหว่างไต่ปืนเปลี่ยนตามที่เจ้าของห้องบอก */
+  private holding: GunId;
+  private wanted: number | null = null;
+  private charged = false;
 
   constructor(
     private readonly hud: Hud,
@@ -55,13 +60,14 @@ export class RoomBooth implements Booth {
     private readonly room: Room,
     private readonly body: BodySense,
     private readonly sound: Sound,
-    gun: GunSpec,
+    gun: GunId,
     private readonly aid: FirstAid,
   ) {
+    this.holding = gun;
     this.others = room.state.players.filter((p) => p.id !== room.me).map((p) => p.id);
     this.spotter = new Spotter(this.others, body.shifts, room.me);
     this.watcher = new PeopleWatcher(hud.video, view, detector, {
-      gun,
+      gun: GUNS[gun],
       lookEveryMs: CONFIG.scan.lookEveryMs,
       personOf: (track, now) => this.personOf(track.id, now),
       onFind: (tracker, at, region) => this.spotter.see(tracker, this.eyeAt(at), { centreX: hud.video.videoWidth / 2, left: region.x, right: region.x + region.width }, at),
@@ -83,6 +89,22 @@ export class RoomBooth implements Booth {
 
   private get myHp(): number {
     return this.player(this.room.me)?.hp ?? 0;
+  }
+
+  private get mode(): Mode {
+    return this.room.state.rules.mode;
+  }
+
+  /** สกิลของคนนี้เหลืออีกกี่ส่วน 0 คือไม่ได้ใช้อยู่ */
+  private powered(player: PlayerView | undefined, now: number): number {
+    return player ? Math.max(0, this.room.stateAt + player.skillInMs - now) / SKILLS[player.skill].ms : 0;
+  }
+
+  /** แต้มที่โชว์ ไต่ปืนโชว์ว่าถึงกระบอกไหน */
+  private pointsOf(player: PlayerView): string {
+    const { points } = player.score;
+    const { ladder } = CONFIG.room;
+    return this.mode === 'ladder' ? `${Math.min(points + 1, ladder.length)}/${ladder.length}` : String(points);
   }
 
   private get timed(): boolean {
@@ -118,7 +140,13 @@ export class RoomBooth implements Booth {
     const player = this.whoIs(trackId, now);
     if (!player) return { id: -trackId, hp: 0, out: false, unsure: true, outsider: this.spotter.outsider(trackId, now), reviving: null };
     const note = this.shielded(player, now);
-    return { id: player.id, name: player.name, hp: player.hp, out: note !== '', reviving: player.hp <= 0 ? 0 : null, note: note || undefined };
+    const power = !note && this.powered(player, now) > 0 ? player.skill : undefined;
+    const wanted = player.id === this.room.state.wanted;
+    return {
+      id: player.id, name: wanted ? `${player.name} มีค่าหัว` : player.name, hp: player.hp, out: note !== '', reviving: player.hp <= 0 ? 0 : null, power,
+      // เปิดโล่อยู่ยังยิงได้ ให้เจ้าของห้องตัดสิน ทั้งสองฝั่งจะได้เห็นว่ากระสุนชนโล่
+      note: note || (power === 'shield' ? 'โล่' : undefined),
+    };
   }
 
   start(now: number): void {
@@ -137,6 +165,7 @@ export class RoomBooth implements Booth {
     this.late.update(now);
     this.settleShots(now);
     this.watchSelf();
+    this.watchRules(now);
     this.aid.update(now, this.phase === 'playing' && this.myHp > 0 && (this.player(this.room.me)?.kit ?? false));
   }
 
@@ -181,8 +210,8 @@ export class RoomBooth implements Booth {
     this.hud.setClock({
       left: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`,
       urgent: seconds <= 10,
-      ours: state.rules.teams ? ['ทีมคุณ', state.teamKills[mine.team]] : ['คุณ', mine.score.kills],
-      theirs: state.rules.teams ? [TEAMS[mine.team === 0 ? 1 : 0].name, state.teamKills[mine.team === 0 ? 1 : 0]] : [best?.name ?? '-', best?.score.kills ?? 0],
+      ours: state.rules.teams ? ['ทีมคุณ', String(state.teamKills[mine.team])] : ['คุณ', this.pointsOf(mine)],
+      theirs: state.rules.teams ? [TEAMS[mine.team === 0 ? 1 : 0].name, String(state.teamKills[mine.team === 0 ? 1 : 0])] : [best?.name ?? '-', best ? this.pointsOf(best) : '0'],
     });
   }
 
@@ -198,6 +227,40 @@ export class RoomBooth implements Booth {
       this.hud.say('กลับมาแล้ว กันยิงอยู่ครู่เดียว', 'good');
     }
     this.alive = alive;
+  }
+
+  /** ปืน ค่าหัว และเกจสกิล เปลี่ยนตามที่เจ้าของห้องบอก */
+  private watchRules(now: number): void {
+    const me = this.player(this.room.me);
+    if (this.phase !== 'playing' || !me) return;
+    if (me.gun !== this.holding) {
+      this.holding = me.gun;
+      this.watcher.setGun(GUNS[me.gun]);
+      this.game?.setGun(me.gun);
+      this.hud.say(`กระบอกที่ ${this.pointsOf(me).replace('/', ' จาก ')}: ${GUNS[me.gun].name}`, 'good');
+    }
+    const { wanted } = this.room.state;
+    if (wanted !== this.wanted) {
+      this.wanted = wanted;
+      if (wanted === me.id) this.hud.say('คุณมีค่าหัวแล้ว ระวังโดนล่า', 'bad');
+      else if (wanted !== null) this.hud.say(`${this.player(wanted)?.name ?? 'ผู้เล่น'} มีค่าหัว เก็บได้ ${CONFIG.room.bountyPoints} แต้ม`);
+    }
+    const charged = me.charge >= 1;
+    if (charged && !this.charged) {
+      this.sound.charged();
+      this.hud.say(`${SKILLS[me.skill].name}พร้อมใช้`, 'good');
+    }
+    this.charged = charged;
+    this.hud.setSkill({ id: me.skill, charge: me.charge, active: this.powered(me, now) });
+  }
+
+  cast(): void {
+    const me = this.player(this.room.me);
+    const hold = this.hold();
+    if (hold) this.hud.say(hold);
+    else if (me && this.powered(me, performance.now()) > 0) this.hud.say('กำลังใช้อยู่');
+    else if (me && me.charge < 1) this.hud.say('เกจยังไม่เต็ม ยิงโดนเพื่อเติม');
+    else this.room.cast();
   }
 
   /** บอกซ้ำจนเจ้าของห้องรับรู้ เผื่อหลุดพอดี */
@@ -318,9 +381,23 @@ export class RoomBooth implements Booth {
     }
     const { me } = this.room;
     const name = (id: number) => this.player(id)?.name ?? 'ผู้เล่น';
-    const { by, target, zone, damage: amount, hp, agoMs } = event;
+    if (event.type === 'skill') {
+      const { name: skill, about } = SKILLS[event.skill];
+      const mine = event.by === me;
+      this.sound.skill(event.skill, mine);
+      if (mine) vibrate('skill');
+      this.hud.say(mine ? about : `${name(event.by)} ใช้${skill}`, mine ? 'good' : 'plain');
+      return;
+    }
+    if (event.type === 'blocked') {
+      if (event.by !== me && event.target !== me) return;
+      this.sound.blocked();
+      this.hud.say(event.by === me ? `ติดโล่ของ ${name(event.target)}` : `โล่กันนัดของ ${name(event.by)}`, event.by === me ? 'plain' : 'good');
+      return;
+    }
+    const { by, target, zone, damage: amount, hp, agoMs, points } = event;
     if (by === me) {
-      const text = hp === 0 ? `เก็บ ${name(target)} ได้แล้ว` : zone === 'head' ? `โดนหัว ${name(target)}` : `โดน ${name(target)}`;
+      const text = hp === 0 ? `เก็บ ${name(target)} ได้แล้ว${points > 1 ? ` ได้ค่าหัว ${points} แต้ม` : ''}` : zone === 'head' ? `โดนหัว ${name(target)}` : `โดน ${name(target)}`;
       const sound = hp === 0 ? 'knockOut' : zone === 'head' ? 'headHit' : 'bodyHit';
       this.game?.report({ text, tone: 'good', damage: { amount, zone }, sound, log: `เจ้าของห้องยืนยัน: ${name(target)} -${amount} เหลือ ${hp}` });
     } else if (target === me) {
@@ -353,9 +430,10 @@ export class RoomBooth implements Booth {
   draw(now: number, overlay: Overlay, debug: boolean): void {
     // แบบจับเวลามีนาฬิกาอยู่กลางจอด้านบน
     overlay.headroom = this.timed ? 98 : 40;
-    this.watcher.draw(now, overlay, debug);
+    const named = this.watcher.draw(now, overlay, debug);
     if (this.phase === 'playing') {
       this.aid.draw(now, overlay, this.watcher.focalPx);
+      this.drawRadar(now, overlay, named);
       this.drawThreats(now, overlay);
     }
   }
@@ -365,10 +443,35 @@ export class RoomBooth implements Booth {
     const squad = players.map((p, i) => ({
       id: p.id, name: p.name, hp: p.hp, online: p.online, ally: this.ally(p),
       color: SEATS[rules.teams ? TEAMS[p.team].seat : i % SEATS.length]!.color,
-      kills: this.timed ? p.score.kills : null,
+      points: this.timed ? this.pointsOf(p) : '',
+      wanted: p.id === this.room.state.wanted,
       returning: p.backInMs > 0,
     }));
-    this.hud.setHealth(this.myHp, squad.filter((p) => p.id !== this.room.me), this.myHp > 0 && this.safe(this.player(this.room.me), now));
+    const { me, state } = this.room;
+    const mine = this.player(me);
+    const guard = this.myHp <= 0 ? '' : this.safe(mine, now) ? 'กันยิงอยู่' : mine?.skill === 'shield' && this.powered(mine, now) > 0 ? 'โล่กันอยู่' : '';
+    this.hud.setHealth(this.myHp, squad.filter((p) => p.id !== me), guard, state.wanted === me);
+  }
+
+  /** คนที่เรดาร์ต้องหา */
+  private get prey(): PlayerView[] {
+    return this.room.state.players.filter((p) => p.id !== this.room.me && p.hp > 0 && !this.ally(p));
+  }
+
+  private radarOn(now: number): boolean {
+    const me = this.player(this.room.me);
+    return me?.skill === 'radar' && me.hp > 0 && this.powered(me, now) > 0;
+  }
+
+  private drawRadar(now: number, overlay: Overlay, named: ReadonlySet<number>): void {
+    const yaw = this.body.heading.gaze(now)?.yaw;
+    if (yaw === undefined || !this.radarOn(now)) return;
+    for (const { id, name } of this.prey) {
+      // เห็นตัวพร้อมป้ายชื่ออยู่แล้ว
+      if (named.has(id)) continue;
+      const bearing = this.spotter.whereIs(id, now);
+      if (bearing !== null) overlay.blip(turnBetween(bearing, yaw), this.watcher.focalPx, name, id === this.room.state.wanted);
+    }
   }
 
   private drawThreats(now: number, overlay: Overlay): void {
@@ -384,6 +487,10 @@ export class RoomBooth implements Booth {
     if (!this.room.connected) return 'สัญญาณหลุด กำลังต่อใหม่';
     if (this.phase !== 'playing') return '';
     if (this.myHp <= 0) return this.timed ? '' : 'คุณออกแล้ว รอดูจนจบเกม';
+    if (this.radarOn(now)) {
+      const lost = this.prey.filter((p) => this.spotter.whereIs(p.id, now) === null);
+      if (lost.length > 0) return `เรดาร์ยังไม่รู้ทิศ ${lost.map((p) => p.name).join(', ')}`;
+    }
     return this.watcher.notice(now) || (this.spotter.oriented ? '' : 'หันกล้องหาเพื่อน เกมกำลังหาทิศ');
   }
 

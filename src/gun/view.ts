@@ -38,6 +38,8 @@ interface Loaded {
 }
 
 const REST = [0, 0, 0, 0, 0, 0];
+/** หยิบปืนกระบอกใหม่ขึ้นมาจากใต้จอ */
+const RAISE_MS = 340;
 /** ช่วงที่ซองเก่าพ้นจอแล้วกลับมาเป็นซองใหม่ (สัดส่วนของเวลารีโหลด) */
 const SWAP_AT = 0.31;
 
@@ -87,6 +89,7 @@ export class GunView {
   private aiming = false;
   private aim = 0;
   private firedAt = -Infinity;
+  private raisedAt = -Infinity;
   /** ปืนสะบัดไม่เหมือนกันทุกนัด */
   private sway = 0;
   private yaw = 0;
@@ -143,7 +146,7 @@ export class GunView {
     this.yaw = 0;
     this.aiming = false;
     this.aim = 0;
-    this.firedAt = -Infinity;
+    this.firedAt = this.raisedAt = -Infinity;
     this.canvas.className = `gun gun-${pose}`;
     this.reloading = null;
     this.charge = GUNS[this.gun.id].magazine;
@@ -202,10 +205,26 @@ export class GunView {
     this.rig.add(this.gun.model.root);
     this.charge = GUNS[id].magazine;
     this.shownCharge = '';
+    this.reloading = null;
+    this.firedAt = -Infinity;
+    this.casingDue = Infinity;
+    this.raisedAt = performance.now();
     this.gun.model.setSkin(SKIN_COLORS[this.skin]);
     this.casings.use(this.gun.model.port);
     this.dress();
     this.wake();
+  }
+
+  /** สร้างปืนทุกกระบอกและให้การ์ดจอเตรียมไว้ก่อน เปลี่ยนปืนกลางเกมจะได้ไม่สะดุด ต้องอยู่ในมือแล้ว */
+  async prepare(ids: readonly GunId[]): Promise<void> {
+    const { id } = this.gun;
+    for (const other of ids) {
+      if (other === id) continue;
+      this.setGun(other);
+      this.warmUp();
+      await new Promise((done) => setTimeout(done));
+    }
+    this.setGun(id);
   }
 
   setSkin(skin: Skin): void {
@@ -405,6 +424,11 @@ export class GunView {
       this.aim,
     );
     root.scale.setScalar(mix(hip.scale, aimed.scale));
+    const raise = this.reducedMotion.matches ? 1 : Math.min(1, (now - this.raisedAt) / RAISE_MS);
+    if (raise < 1) {
+      root.position.y -= 1.1 * (1 - raise) ** 2;
+      root.rotateZ(-0.5 * (1 - raise) ** 2);
+    }
 
     const { kick } = GUNS[id];
     const t = sinceShot / (CONFIG.fx.recoilMs * Math.max(1, kick) ** 0.8);
@@ -437,7 +461,7 @@ export class GunView {
     }
     const flying = this.casings.update(now);
     const drifting = this.smoke.update(now);
-    return t < 1 || heat > 0 || flying || drifting || sinceShot < cycleMs || this.reloading !== null || this.aim !== goal;
+    return t < 1 || raise < 1 || heat > 0 || flying || drifting || sinceShot < cycleMs || this.reloading !== null || this.aim !== goal;
   }
 
   /** ขยับชิ้นส่วนตามเวลาหลังยิงและความคืบหน้าการรีโหลด คืนระยะเอียงของทั้งกระบอก */

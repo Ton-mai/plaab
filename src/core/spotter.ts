@@ -131,6 +131,11 @@ export class Spotter {
     return this.recognizer.placeOf(id, now);
   }
 
+  /** เรดาร์: ผู้เล่นคนนี้อยู่ทางไหน นับจากศูนย์ของเรา null คือไม่มีข่าว */
+  whereIs(id: number, now: number): number | null {
+    return this.recognizer.whereIs(id, now, CONFIG.skills.newsMs);
+  }
+
   /** รู้ทิศของเพื่อนคนไหนแล้วบ้างไหม */
   get oriented(): boolean {
     return this.ids.some((id) => (this.recognizer.shiftOf(id)?.sure ?? 0) >= CONFIG.recognition.shiftSure);

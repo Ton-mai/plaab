@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import type { Point, Rect } from '../core/geometry';
 import { BONES, type Pose } from '../core/pose';
+import type { SkillId } from '../core/skills';
 import { quality } from '../quality';
 import { Impact } from './impact';
 import { Measure } from './measure';
@@ -26,6 +27,8 @@ export interface OverlayTarget {
   reviving: number | null;
   /** บอกแทนตัวเลขเลือด เช่น ทีมเรา */
   note?: string | undefined;
+  /** สกิลที่เขากำลังใช้ */
+  power?: SkillId | undefined;
 }
 
 export interface Popup {
@@ -129,6 +132,8 @@ export class Overlay {
       return;
     }
     const out = t.reviving !== null;
+    if (t.power === 'shield') this.shield(t.body ?? top);
+    if (t.power === 'surge') this.chevrons(top.x + top.width / 2, top.y - 58);
     this.health(
       top.x + top.width / 2,
       top.y - 22,
@@ -136,6 +141,75 @@ export class Overlay {
       t.reviving ?? t.hp / CONFIG.damage.maxHp,
       [t.name, t.note ?? (out ? 'ออก' : String(t.hp))].filter(Boolean).join('  '),
     );
+  }
+
+  /** โล่ครอบตัวคน แผ่นมุมตัดทรงเดียวกับไอคอน ให้รู้ว่ายิงตอนนี้ไม่เข้า */
+  private shield(body: Rect): void {
+    const { ctx } = this;
+    const [cx, half] = [body.x + body.width / 2, body.width * 0.5 + 14];
+    const [top, bottom] = [body.y - 6, body.y + body.height];
+    const height = bottom - top;
+    const plate = new Path2D();
+    for (const [x, y] of [[0, 0], [1, 0.1], [1, 0.62], [0.55, 0.9], [0, 1], [-0.55, 0.9], [-1, 0.62], [-1, 0.1]] as const) plate.lineTo(cx + x * half, top + y * height);
+    plate.closePath();
+    const fill = ctx.createLinearGradient(0, top, 0, bottom);
+    fill.addColorStop(0, 'rgb(255 255 255 / 0.34)');
+    fill.addColorStop(1, 'rgb(255 255 255 / 0.08)');
+    ctx.fillStyle = fill;
+    ctx.fill(plate);
+    ctx.lineJoin = 'round';
+    for (const [color, width] of [['rgb(21 24 27 / 0.7)', 7], [COLORS.white, 3]] as const) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke(plate);
+    }
+  }
+
+  /** ลูกศรซ้อนชี้ขึ้น: คนนี้ยิงแรงขึ้นอยู่ */
+  private chevrons(x: number, y: number): void {
+    const { ctx } = this;
+    const path = new Path2D();
+    for (const down of [0, 11]) {
+      path.moveTo(x - 13, y + down + 9);
+      path.lineTo(x, y + down);
+      path.lineTo(x + 13, y + down + 9);
+    }
+    ctx.lineJoin = ctx.lineCap = 'round';
+    for (const [color, width] of [[COLORS.ink, 9], [COLORS.accent, 4.5]] as const) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke(path);
+    }
+  }
+
+  /**
+   * เรดาร์: ศัตรูอยู่ทางไหน อยู่ในจอชี้ลงตรงตำแหน่ง อยู่นอกจอเป็นลูกศรรอบเป้า
+   * @param turn ต้องหันซ้ายอีกกี่เรเดียนจึงเจอ
+   * @param focalPx โฟกัสเป็นพิกเซลจอ
+   */
+  blip(turn: number, focalPx: number, name: string, wanted: boolean): void {
+    const { ctx, centre } = this;
+    const color = wanted ? COLORS.accent : COLORS.white;
+    const x = centre.x - Math.tan(turn) * focalPx;
+    let [px, py, angle] = [x, this.height * 0.3, Math.PI / 2];
+    if (Math.abs(turn) > 1.4 || x < 40 || x > this.width - 40) {
+      // ใกล้เป้าพอที่จะไม่ไปอยู่ใต้ปุ่มสกิล
+      [px, py] = [centre.x - Math.sin(turn) * this.width * 0.15, centre.y - Math.cos(turn) * this.height * 0.27];
+      angle = Math.atan2(py - centre.y, px - centre.x);
+    }
+    const arrow = new Path2D('M15 0L-9 -13L-3 0L-9 13Z');
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(angle);
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = COLORS.ink;
+    ctx.lineWidth = 7;
+    ctx.stroke(arrow);
+    ctx.fillStyle = color;
+    ctx.fill(arrow);
+    ctx.restore();
+    // ชื่ออยู่ฝั่งก้นลูกศร
+    this.label(name, px - Math.cos(angle) * 34, py - Math.sin(angle) * 22 + 6, 'center', 16, color);
   }
 
   /** กรอบที่ใช้ตัดสินยิงโดนและหมายเลขคน เฉพาะโหมด debug */

@@ -1,12 +1,13 @@
 import type { DataConnection, Peer } from 'peerjs';
 import { CONFIG } from '../config';
 import type { GunId } from '../core/guns';
-import { Match, type JoinRefusal, type MatchEvent, type Phase, type Snapshot } from '../core/match';
+import { isPublic, Match, type JoinRefusal, type MatchEvent, type Phase, type Snapshot } from '../core/match';
 import { parseToGuest, parseToHost, PROTOCOL, type ToGuest, type ToHost } from '../core/messages';
 import { newRoomCode } from '../core/room-code';
 import type { Sense } from '../core/recognizer';
 import { DEFAULT_RULES, type Rules, type Team } from '../core/rules';
 import type { Zone } from '../core/shooting';
+import type { SkillId } from '../core/skills';
 
 export type JoinProblem = JoinRefusal | 'version' | 'not-found' | 'network' | 'unsupported';
 
@@ -44,6 +45,10 @@ export interface Room {
   setCompass(works: boolean): void;
   /** เลือกปืน ได้เฉพาะตอนอยู่ในห้องรอ */
   setGun(gun: GunId): void;
+  /** เลือกสกิลติดตัว ได้เฉพาะตอนอยู่ในห้องรอ */
+  setSkill(skill: SkillId): void;
+  /** บอกเพื่อนว่าเราเลเวลอะไร */
+  setLevel(level: number): void;
   /** ย้ายทีม ได้เฉพาะตอนอยู่ในห้องรอ */
   setTeam(team: Team): void;
   /** ใช้ได้เฉพาะเจ้าของห้อง */
@@ -56,6 +61,8 @@ export interface Room {
   reload(): void;
   /** ยิงโดนกล่องยา */
   heal(): void;
+  /** กดใช้สกิล */
+  cast(): void;
   /** เครื่องนี้ทำขั้นนั้นเสร็จแล้ว */
   ready(phase: Phase): void;
   leave(): void;
@@ -143,6 +150,16 @@ class HostRoom implements Room {
     this.publish();
   }
 
+  setSkill(skill: SkillId): void {
+    this.match.setSkill(this.me, skill);
+    this.publish();
+  }
+
+  setLevel(level: number): void {
+    this.match.setLevel(this.me, level);
+    this.publish();
+  }
+
   setTeam(team: Team): void {
     this.match.setTeam(this.me, team);
     this.publish();
@@ -177,6 +194,11 @@ class HostRoom implements Room {
 
   heal(): void {
     this.match.heal(this.me, performance.now());
+    this.publish();
+  }
+
+  cast(): void {
+    this.match.cast(this.me, performance.now());
     this.publish();
   }
 
@@ -233,6 +255,15 @@ class HostRoom implements Room {
         break;
       case 'gun':
         this.match.setGun(id, message.gun);
+        break;
+      case 'skill':
+        this.match.setSkill(id, message.skill);
+        break;
+      case 'level':
+        this.match.setLevel(id, message.level);
+        break;
+      case 'cast':
+        this.match.cast(id, now);
         break;
       case 'team':
         this.match.setTeam(id, message.team);
@@ -292,7 +323,7 @@ class HostRoom implements Room {
     this.stateAt = now;
     const events = this.match.takeEvents();
     for (const event of events) {
-      if (event.type === 'shot') {
+      if (isPublic(event)) {
         this.broadcast({ type: 'event', event });
         continue;
       }
@@ -300,7 +331,7 @@ class HostRoom implements Room {
       if (guest) send(guest.conn, { type: 'event', event });
     }
     this.broadcast({ type: 'state', state: this.state });
-    for (const event of events) if (event.type === 'shot' || event.by === this.me) this.listener?.event(event);
+    for (const event of events) if (isPublic(event) || event.by === this.me) this.listener?.event(event);
     this.listener?.changed();
   }
 
@@ -349,7 +380,7 @@ class GuestRoom implements Room {
   me = 0;
   connected = false;
   listener: RoomListener | null = null;
-  state: Snapshot = { phase: 'lobby', rules: DEFAULT_RULES, startsInMs: 0, endsInMs: 0, round: 0, winners: null, teamKills: [0, 0], players: [] };
+  state: Snapshot = { phase: 'lobby', rules: DEFAULT_RULES, startsInMs: 0, endsInMs: 0, round: 0, winners: null, wanted: null, teamKills: [0, 0], players: [] };
   stateAt = 0;
 
   private readonly token: string;
@@ -361,6 +392,8 @@ class GuestRoom implements Room {
   private over = false;
   private compass = false;
   private gun: GunId | null = null;
+  private skill: SkillId | null = null;
+  private level = 1;
 
   constructor(
     private readonly peer: Peer,
@@ -408,6 +441,8 @@ class GuestRoom implements Room {
           this.beat();
           this.tell({ type: 'compass', works: this.compass });
           if (this.gun) this.tell({ type: 'gun', gun: this.gun });
+          if (this.skill) this.tell({ type: 'skill', skill: this.skill });
+          this.tell({ type: 'level', level: this.level });
           this.receive(message);
           return finish();
         }
@@ -429,6 +464,16 @@ class GuestRoom implements Room {
   setGun(gun: GunId): void {
     this.gun = gun;
     this.tell({ type: 'gun', gun });
+  }
+
+  setSkill(skill: SkillId): void {
+    this.skill = skill;
+    this.tell({ type: 'skill', skill });
+  }
+
+  setLevel(level: number): void {
+    this.level = level;
+    this.tell({ type: 'level', level });
   }
 
   setTeam(team: Team): void {
@@ -457,6 +502,10 @@ class GuestRoom implements Room {
 
   heal(): void {
     this.tell({ type: 'heal' });
+  }
+
+  cast(): void {
+    this.tell({ type: 'cast' });
   }
 
   ready(phase: Phase): void {

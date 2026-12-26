@@ -1,7 +1,8 @@
 import { CONFIG } from './config';
 import { isGun, type GunId } from './core/guns';
 import { cleanName } from './core/match';
-import { DEFAULT_RULES, isMinutes, type Rules } from './core/rules';
+import { DEFAULT_RULES, isMinutes, isMode, tidyRules, type Rules } from './core/rules';
+import { isSkill, type SkillId } from './core/skills';
 
 /** ค่าที่ผู้เล่นเลือกเอง จำไว้ในเครื่องนี้เท่านั้น (ค่าปรับสมดุลเกมอยู่ใน config.ts) */
 export const SKINS = {
@@ -24,6 +25,8 @@ export function cameraChoices(userAgent = navigator.userAgent): number[] {
 
 export interface Settings {
   gun: GunId;
+  /** สกิลติดตัวในห้อง */
+  skill: SkillId;
   skin: Skin;
   sound: boolean;
   vibrate: boolean;
@@ -43,7 +46,7 @@ export interface Settings {
 }
 
 const KEY = 'plaab.settings';
-const DEFAULTS: Settings = { gun: 'rifle', skin: 'white', sound: true, vibrate: true, debug: false, camera: 1080, name: '', rules: DEFAULT_RULES, agreed: false };
+const DEFAULTS: Settings = { gun: 'rifle', skill: 'shield', skin: 'white', sound: true, vibrate: true, debug: false, camera: 1080, name: '', rules: DEFAULT_RULES, agreed: false };
 
 export function parseSettings(raw: string | null): Settings {
   let saved: Partial<Record<keyof Settings, unknown>> = {};
@@ -59,6 +62,7 @@ export function parseSettings(raw: string | null): Settings {
   };
   return {
     gun: isGun(saved.gun) ? saved.gun : DEFAULTS.gun,
+    skill: isSkill(saved.skill) ? saved.skill : DEFAULTS.skill,
     skin: typeof saved.skin === 'string' && Object.hasOwn(SKINS, saved.skin) ? (saved.skin as Skin) : DEFAULTS.skin,
     sound: flag('sound'),
     vibrate: flag('vibrate'),
@@ -73,8 +77,9 @@ export function parseSettings(raw: string | null): Settings {
 }
 
 function parseRules(raw: unknown): Rules {
-  const { minutes, teams } = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<Record<keyof Rules, unknown>>;
-  return { minutes: isMinutes(minutes) ? minutes : DEFAULTS.rules.minutes, teams: typeof teams === 'boolean' ? teams : DEFAULTS.rules.teams };
+  const { mode, minutes, teams } = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<Record<keyof Rules, unknown>>;
+  const { rules } = DEFAULTS;
+  return tidyRules({ mode: isMode(mode) ? mode : rules.mode, minutes: isMinutes(minutes) ? minutes : rules.minutes, teams: typeof teams === 'boolean' ? teams : rules.teams });
 }
 
 function read(): string | null {

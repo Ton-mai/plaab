@@ -1,5 +1,6 @@
 import { CONFIG } from '../config';
 import type { GunId } from '../core/guns';
+import type { SkillId } from '../core/skills';
 import type { ReloadCue } from '../gun/model';
 import { LEAD, needed, partName, shotName, TAKES, urlOf } from './recordings';
 
@@ -165,6 +166,37 @@ export class Sound {
   back(): void {
     this.tone('sawtooth', 130, 520, 0, 0.32, 0.14);
     [392, 587, 784].forEach((f, i) => this.tone('triangle', f, f, 0.1 + i * 0.09, 0.18, 0.45));
+  }
+
+  /** ใช้สกิล ของคนอื่นเบากว่า */
+  skill(id: SkillId, mine: boolean): void {
+    const level = mine ? 0.5 : 0.24;
+    if (id === 'shield') {
+      this.hiss(500, 0, 0.5, level * 0.5, 'bandpass', 3200);
+      this.tone('sine', 196, 392, 0, 0.5, level);
+      this.tone('triangle', 587, 784, 0.12, 0.45, level * 0.5);
+    } else if (id === 'radar') {
+      for (const at of [0, 0.34]) {
+        this.tone('sine', 1320, 1290, at, 0.3, level * 0.8);
+        this.tone('sine', 660, 650, at, 0.22, level * 0.4);
+      }
+    } else {
+      this.tone('sawtooth', 90, 440, 0, 0.42, level * 0.4);
+      this.tone('triangle', 330, 1320, 0.08, 0.36, level * 0.7);
+      this.hiss(900, 0.05, 0.4, level * 0.5, 'bandpass', 5200);
+    }
+  }
+
+  /** เกจสกิลเต็ม */
+  charged(): void {
+    [660, 990].forEach((f, i) => this.tone('triangle', f, f, i * 0.08, 0.16, 0.35));
+  }
+
+  /** กระสุนชนโล่ */
+  blocked(): void {
+    this.tone('triangle', 2100, 1500, 0.03, 0.22, 0.3);
+    this.tone('sine', 320, 180, 0.03, 0.16, 0.35);
+    this.hiss(4200, 0.03, 0.12, 0.25);
   }
 
   victory(): void {

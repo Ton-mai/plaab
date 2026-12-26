@@ -1,9 +1,10 @@
 import { CONFIG } from '../config';
-import type { GunSpec } from '../core/guns';
+import { GUNS, type GunId, type GunSpec } from '../core/guns';
+import { SKILLS, type SkillId } from '../core/skills';
 import type { ReloadCue } from '../gun/model';
 import type { GunView } from '../gun/view';
 import type { Shot } from '../three/studio';
-import { ammoRing, crosshair, ICONS, ringDash, rotateIcon } from './art';
+import { ammoRing, crosshair, gaugeRing, ICONS, ringDash, rotateIcon } from './art';
 
 export interface HudState {
   ammo: number;
@@ -21,8 +22,10 @@ export interface SquadMate {
   online: boolean;
   /** ทีมเดียวกับเรา */
   ally: boolean;
-  /** แต้ม แสดงเฉพาะแบบจับเวลา */
-  kills: number | null;
+  /** แต้มหรือกระบอกที่ไต่ถึง แสดงเฉพาะแบบจับเวลา */
+  points: string;
+  /** มีค่าหัว */
+  wanted: boolean;
   /** เลือดหมดแล้วแต่กำลังจะเกิดใหม่ */
   returning: boolean;
 }
@@ -33,8 +36,17 @@ export interface Clock {
   /** ใกล้หมดเวลา */
   urgent: boolean;
   /** เรากับฝั่งที่แต้มมากสุดในบรรดาที่เหลือ */
-  ours: readonly [label: string, kills: number];
-  theirs: readonly [label: string, kills: number];
+  ours: readonly [label: string, points: string];
+  theirs: readonly [label: string, points: string];
+}
+
+/** ปุ่มสกิล */
+export interface SkillState {
+  id: SkillId;
+  /** เกจ 0-1 */
+  charge: number;
+  /** กำลังได้ผล เหลืออีกกี่ส่วน 0 คือไม่ได้ใช้อยู่ */
+  active: number;
 }
 
 /** เสียงรีโหลดเมื่อเครื่องแสดงปืน 3D ไม่ได้ (สัดส่วนของเวลารีโหลด) */
@@ -48,6 +60,7 @@ export class Hud {
   readonly fireButton: HTMLButtonElement;
   readonly reloadButton: HTMLButtonElement;
   readonly aimButton: HTMLButtonElement;
+  readonly skillButton: HTMLButtonElement;
   readonly pauseButton: HTMLButtonElement;
   readonly recordButton: HTMLButtonElement;
   /** ฉาก 3D ที่ลอยอยู่ในห้อง มีเฉพาะโหมดโดรน */
@@ -62,8 +75,8 @@ export class Hud {
   private readonly crossEl: SVGElement;
   private readonly ammoEl: HTMLElement;
   private readonly ammoText: HTMLElement;
-  private readonly rounds: HTMLElement[];
-  private readonly ring: SVGElement;
+  private rounds: HTMLElement[] = [];
+  private ring!: SVGElement;
   private readonly hitMark: SVGElement;
   private readonly message: HTMLElement;
   private readonly notice: HTMLElement;
@@ -80,10 +93,12 @@ export class Hud {
   private shownBanner = '';
   private shownSquad = '';
   private shownClock = '';
+  private shownSkill = '';
+  private spec!: GunSpec;
 
   constructor(
     private readonly gun: GunView | null,
-    private readonly spec: GunSpec,
+    holding: GunId,
   ) {
     this.root = document.createElement('main');
     this.root.className = 'game';
@@ -94,6 +109,7 @@ export class Hud {
       </div>
       <div class="vignette"></div>
       <div class="hurt"></div>
+      <div class="skill-frame"></div>
       <div class="gun-layer"></div>
       ${crosshair()}
       <p class="message" role="status"></p>
@@ -108,23 +124,24 @@ export class Hud {
       <p class="score" hidden><strong></strong><span></span></p>
       <div class="ammo" role="img">
         <span class="ammo-count">${ICONS.bolt}<strong></strong></span>
-        <div class="rounds">${'<i></i>'.repeat(spec.magazine)}</div>
+        <div class="rounds"></div>
       </div>
+      <button class="skill" data-id="skill" type="button" hidden>${gaugeRing()}<span class="skill-core"></span></button>
       <button class="side-button reload" data-id="reload" type="button">${ICONS.reload}<span>รีโหลด</span></button>
       <button class="side-button aim" data-id="aim" type="button" aria-pressed="false">${ICONS.scope}<span>เล็ง</span></button>
-      <button class="fire" data-id="fire" type="button">${ammoRing(spec.magazine)}<span class="fire-core">ยิง</span></button>
+      <button class="fire" data-id="fire" type="button"><span class="fire-core">ยิง</span></button>
       <div class="rotate">${rotateIcon}<p>หมุนเครื่องเป็นแนวนอนเพื่อเล่น</p></div>`;
 
     const get = <T extends Element>(selector: string) => this.root.querySelector<T>(selector)!;
     this.stage = get('.stage');
     this.stage.style.inset = `${-CONFIG.fx.stageBleed}px`;
     this.root.style.setProperty('--aim-ms', `${CONFIG.aim.transitionMs}ms`);
-    this.root.classList.toggle('many-rounds', spec.magazine > 20);
     this.video = get('video');
     this.canvas = get('.stage canvas');
     this.fireButton = get('[data-id=fire]');
     this.reloadButton = get('[data-id=reload]');
     this.aimButton = get('[data-id=aim]');
+    this.skillButton = get('[data-id=skill]');
     this.pauseButton = get('[data-id=pause]');
     this.recordButton = get('[data-id=record]');
     this.debugPanel = get('.debug');
@@ -132,8 +149,6 @@ export class Hud {
     this.crossEl = get('.crosshair');
     this.ammoEl = get('.ammo');
     this.ammoText = get('.ammo strong');
-    this.rounds = [...this.root.querySelectorAll<HTMLElement>('.rounds i')];
-    this.ring = get('.ring-lit');
     this.hitMark = get('.cross-hit');
     this.message = get('.message');
     this.notice = get('.notice');
@@ -143,6 +158,24 @@ export class Hud {
     this.self = get('.self');
     this.squad = get('.squad');
     this.clock = get('.clock');
+    this.setSpec(GUNS[holding]);
+  }
+
+  private setSpec(spec: GunSpec): void {
+    this.spec = spec;
+    this.shownLit = -1;
+    this.root.classList.toggle('many-rounds', spec.magazine > 20);
+    this.root.querySelector('.rounds')!.innerHTML = '<i></i>'.repeat(spec.magazine);
+    this.fireButton.querySelector('.ammo-ring')?.remove();
+    this.fireButton.insertAdjacentHTML('afterbegin', ammoRing(spec.magazine));
+    this.rounds = [...this.root.querySelectorAll<HTMLElement>('.rounds i')];
+    this.ring = this.root.querySelector('.ring-lit')!;
+  }
+
+  /** ไต่ปืน: เปลี่ยนกระบอกกลางเกม */
+  setGun(id: GunId): void {
+    this.setSpec(GUNS[id]);
+    this.gun?.setGun(id);
   }
 
   /** ใส่ภาพ 3D ไว้เหนือวิดีโอ แต่ใต้หลอดเลือดและลำแสง */
@@ -172,9 +205,9 @@ export class Hud {
     this.score.querySelector('span')!.textContent = detail;
   }
 
-  /** เลือดของเรา และของทุกคนในห้อง safe: เพิ่งเกิดใหม่ ยังยิงไม่เข้า */
-  setHealth(hp: number, squad: readonly SquadMate[], safe = false): void {
-    const key = JSON.stringify([hp, squad, safe]);
+  /** เลือดของเรา และของทุกคนในห้อง guard: ยิงเราไม่เข้าเพราะอะไร wanted: เรามีค่าหัว */
+  setHealth(hp: number, squad: readonly SquadMate[], guard = '', wanted = false): void {
+    const key = JSON.stringify([hp, squad, guard, wanted]);
     if (key === this.shownSquad) return;
     this.shownSquad = key;
     const { maxHp } = CONFIG.damage;
@@ -183,8 +216,8 @@ export class Hud {
     this.self.hidden = false;
     this.self.classList.toggle('low', hp <= maxHp * 0.34);
     this.self.setAttribute('aria-label', `เลือดของคุณ ${hp}`);
-    this.self.classList.toggle('safe', safe);
-    this.self.querySelector('.self-life span')!.textContent = safe ? 'กันยิงอยู่' : 'เลือดคุณ';
+    this.self.classList.toggle('safe', guard !== '');
+    this.self.querySelector('.self-life span')!.textContent = guard || (wanted ? 'คุณมีค่าหัว' : 'เลือดคุณ');
     const count = this.self.querySelector('strong')!;
     const lost = Number(count.textContent) > hp;
     count.textContent = String(hp);
@@ -196,17 +229,18 @@ export class Hud {
         const row = document.createElement('li');
         row.classList.toggle('out', mate.hp <= 0 && !mate.returning);
         row.classList.toggle('ally', mate.ally);
+        row.classList.toggle('wanted', mate.wanted);
         row.style.setProperty('--hp', String(mate.hp / maxHp));
         row.style.setProperty('--seat', mate.color);
         const name = document.createElement('span');
         name.textContent = mate.name;
         const state = document.createElement('b');
         state.textContent = !mate.online ? 'หลุด' : mate.hp > 0 ? String(mate.hp) : mate.returning ? 'รอเกิด' : 'ออก';
-        if (mate.kills !== null) {
-          const kills = document.createElement('em');
-          kills.textContent = String(mate.kills);
-          kills.setAttribute('aria-label', `เก็บได้ ${mate.kills}`);
-          row.append(kills);
+        if (mate.points) {
+          const points = document.createElement('em');
+          points.textContent = mate.points;
+          points.setAttribute('aria-label', `แต้ม ${mate.points}`);
+          row.append(points);
         }
         row.append(name, state);
         return row;
@@ -223,10 +257,30 @@ export class Hud {
     if (!clock) return;
     this.clock.classList.toggle('urgent', clock.urgent);
     this.clock.querySelector('time')!.textContent = clock.left;
-    for (const [side, [label, kills]] of [['ours', clock.ours], ['theirs', clock.theirs]] as const) {
-      this.clock.querySelector(`.${side} strong`)!.textContent = String(kills);
+    for (const [side, [label, points]] of [['ours', clock.ours], ['theirs', clock.theirs]] as const) {
+      this.clock.querySelector(`.${side} strong`)!.textContent = points;
       this.clock.querySelector(`.${side} span`)!.textContent = label;
     }
+  }
+
+  /** เกจและผลของสกิล ส่ง null เพื่อซ่อนปุ่ม */
+  setSkill(skill: SkillState | null): void {
+    // ปัดเป็นร้อยละ ไม่ต้องแก้หน้าเว็บทุกเฟรม
+    const percent = skill && Math.round((skill.active || skill.charge) * 100);
+    const key = skill ? `${skill.id} ${percent} ${skill.active > 0}` : '';
+    if (key === this.shownSkill) return;
+    const [before] = this.shownSkill.split(' ');
+    this.shownSkill = key;
+    const { skillButton, root } = this;
+    skillButton.hidden = skill === null;
+    root.dataset.skill = skill && skill.active > 0 ? skill.id : '';
+    if (!skill) return;
+    if (before !== skill.id) skillButton.querySelector('.skill-core')!.innerHTML = `${ICONS[skill.id]}<span>${SKILLS[skill.id].name}</span>`;
+    const ready = skill.active === 0 && skill.charge >= 1;
+    skillButton.classList.toggle('ready', ready);
+    skillButton.classList.toggle('active', skill.active > 0);
+    skillButton.setAttribute('aria-label', `สกิล${SKILLS[skill.id].name} ${ready ? 'พร้อมใช้' : `เกจ ${percent}%`}`);
+    skillButton.querySelector<SVGElement>('.gauge-lit')!.style.strokeDasharray = `${percent} 100`;
   }
 
   /** ตัวใหญ่กลางจอ: นับถอยหลังและผลแพ้ชนะ ส่งว่างเพื่อซ่อน */

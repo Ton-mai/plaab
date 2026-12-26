@@ -51,6 +51,10 @@ export function ammoRing(count: number): string {
   return `<svg class="ammo-ring" viewBox="-50 -50 100 100" aria-hidden="true" fill="none">${ring('ring-back')}${ring('ring-lit')}</svg>`;
 }
 
+/** วงเกจรอบปุ่มสกิล */
+export const gaugeRing = () =>
+  `<svg class="gauge" viewBox="-50 -50 100 100" aria-hidden="true" fill="none">${['gauge-back', 'gauge-lit'].map((name) => `<circle class="${name}" r="45" pathLength="100" transform="rotate(-90)"/>`).join('')}</svg>`;
+
 /** ช่องที่ยังมีกระสุน ค่า stroke-dasharray สำหรับ ring-lit */
 export const ringDash = (lit: number, count: number) => `${'0.7 0.3 '.repeat(lit)}0 ${count}`;
 
@@ -71,6 +75,10 @@ export const ICONS = {
   go: icon('<path d="M5 12h14M13 6l6 6-6 6"/>'),
   scope: icon('<circle cx="12" cy="12" r="7"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>'),
   heart: icon('<path fill="currentColor" stroke-width="1.5" d="M12 20 4.500 12.300V7.500L8 4.500l4 3 4-3 3.500 3v4.800z"/>'),
+  shield: icon('<path fill="currentColor" fill-opacity="0.25" d="M12 3l7.500 2.500v6.500l-3 5.500L12 21l-4.500-3.500-3-5.500V5.500z"/><path d="M12 7.500v9M8.500 11h7"/>'),
+  radar: icon('<circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="3.500"/><path d="M12 12l5.700-6.200"/><path fill="currentColor" d="M7 8.200l1.600 1.600M16.500 15.800v.01"/>'),
+  surge: icon('<path d="M5 12.500l7-7 7 7M5 19.500l7-7 7 7"/>'),
+  bounty: icon('<circle cx="12" cy="12" r="7"/><path fill="currentColor" d="M12 9l3 3-3 3-3-3z"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'),
   bolt: icon('<path fill="currentColor" stroke-width="1.5" d="M13.5 3 6 13.500h5L10.5 21 18 10.500h-5z"/>'),
   ban: icon('<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>'),
   home: icon('<path d="M4 11l8-7 8 7M6 9.500V20h12V9.500M10 20v-5h4v5"/>'),

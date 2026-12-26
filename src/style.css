@@ -262,11 +262,13 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 .stats dd { margin: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.15; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .stats small { margin-left: 4px; font-size: 0.82rem; font-weight: 500; }
 
-/* แถบเลือกปืน */
+/* แถบเลือกปืนและสกิล */
 .guns { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; min-width: 0; padding: 0; border: 0; }
-.guns legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.guns label { position: relative; min-width: 0; }
-.guns input { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.skills { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; min-width: 0; padding: 0; border: 0; }
+.loadout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
+:is(.guns, .skills) legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+:is(.guns, .skills) label { position: relative; min-width: 0; }
+:is(.guns, .skills) input { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .gun-card {
   --cut: 9px;
   display: grid;
@@ -275,11 +277,12 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   clip-path: var(--chamfer);
   background: linear-gradient(#ffffffeb, #e6eaedeb);
 }
+.gun-card > .icon { width: auto; height: 38px; padding: 4px; }
 .gun-card img { display: block; width: 100%; height: 38px; object-fit: contain; }
 .gun-card b { font-size: 0.86rem; font-weight: 600; line-height: 1.35; white-space: nowrap; }
-.guns input:checked + .gun-card { background: linear-gradient(var(--accent), var(--accent)) 0 100% / 100% 4px no-repeat, #fff; }
-.guns input:checked + .gun-card b { color: #c93a03; font-weight: 700; }
-.guns input:focus-visible + .gun-card { box-shadow: inset 0 0 0 3px var(--ink); }
+:is(.guns, .skills) input:checked + .gun-card { background: linear-gradient(var(--accent), var(--accent)) 0 100% / 100% 4px no-repeat, #fff; }
+:is(.guns, .skills) input:checked + .gun-card :is(b, .icon) { color: #c93a03; font-weight: 700; }
+:is(.guns, .skills) input:focus-visible + .gun-card { box-shadow: inset 0 0 0 3px var(--ink); }
 /* ปืนกินพื้นที่ทั้งจอ แถบบนและล่างต้องอยู่เหนือเพื่อให้กดปุ่มได้ */
 .topbar,
 .bottombar {
@@ -490,22 +493,25 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 }
 .seat.empty .icon { width: 34px; height: 34px; }
 .lobby-foot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
-.lobby-rules { display: flex; align-items: stretch; gap: 8px; }
+.lobby-rules { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px 8px; }
 /* ตัวเลือกติดกันเป็นแถบเดียว */
 .segments { --cut: 10px; display: flex; gap: 2px; min-width: 0; padding: 0; border: 0; clip-path: var(--chamfer); background: #aeb6bd; }
 .segments legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .segments label { position: relative; }
 .segments input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .segments:disabled input { cursor: default; }
-.segments span { display: grid; place-items: center; height: 44px; padding: 0 16px; font-weight: 600; white-space: nowrap; background: linear-gradient(#fff, #e6eaed); }
+.segments span { display: grid; place-items: center; height: 44px; padding: 0 12px; font-weight: 600; white-space: nowrap; background: linear-gradient(#fff, #e6eaed); }
+.segments input:disabled { cursor: default; }
+.segments input:disabled + span,
 .segments:disabled span { color: #6a747d; }
 .segments input:checked + span { color: #fff; background: linear-gradient(var(--accent), var(--accent)) 0 100% / 100% 4px no-repeat, linear-gradient(#343a40, var(--ink)); }
 .segments input:focus-visible + span { box-shadow: inset 0 0 0 3px var(--accent); }
 .seat-swap { position: absolute; left: 0; top: 0; --cut: 10px; padding: 2px 18px 4px 14px; font-size: 0.95rem; }
 .lobby-status {
   --cut: 10px;
-  flex: 1;
+  flex: 1 1 190px;
   min-width: 0;
+  min-height: 30px;
   display: grid;
   align-items: center;
   padding: 2px 16px;
@@ -756,6 +762,8 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 }
 .squad span { margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .squad em { min-width: 1.1em; font-style: normal; font-weight: 700; text-align: center; color: #ff7a40; font-variant-numeric: tabular-nums; }
+.squad .wanted { background-color: rgb(196 56 4 / 0.9); }
+.squad .wanted em { color: #fff; }
 .squad .ally span::after { content: ' ทีมเรา'; font-size: 0.8rem; color: #c4cad0; }
 .squad .out { opacity: 0.6; }
 .squad .out span { text-decoration: line-through; }
@@ -890,6 +898,50 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
 .is-reloading .reload .icon { animation: spin 0.7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* สกิล: เกจรอบวง เต็มแล้วเป็นสีส้มทั้งปุ่ม กำลังใช้อยู่วงจะหดลงตามเวลา */
+.skill {
+  position: absolute;
+  left: calc(var(--safe-l) + 102px);
+  bottom: calc(var(--safe-b) + 98px);
+  width: 78px;
+  height: 78px;
+  padding: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: rgb(21 24 27 / 0.78);
+}
+.skill:focus-visible { outline-color: #fff; outline-offset: 0; }
+.gauge { position: absolute; inset: 0; }
+.gauge-back,
+.gauge-lit { stroke-width: 6; }
+.gauge-back { stroke: rgb(255 255 255 / 0.22); }
+.gauge-lit { stroke: #ff5314; stroke-dasharray: 0 100; }
+.skill-core {
+  position: absolute;
+  inset: 9px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  border-radius: 50%;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.2;
+  background: radial-gradient(circle at 50% 20%, #4a525a, #23282d);
+}
+.skill-core .icon { width: 27px; height: 27px; }
+.skill:not(.ready, .active) .skill-core { color: #c4cad0; }
+.skill.ready .skill-core { background: radial-gradient(circle at 50% 22%, #ff8a55, #ff5a1c 42%, #d93c02); box-shadow: 0 0 0 2px #fff; }
+.skill.ready { animation: ready 1.1s ease-in-out infinite alternate; }
+.skill.active .skill-core { color: var(--ink); background: radial-gradient(circle at 50% 20%, #fff, #dfe4e8); }
+.skill.active .gauge-lit { stroke: #fff; }
+.skill:active .skill-core { filter: brightness(0.86); }
+@keyframes ready { from { box-shadow: 0 0 0 0 #ff5314; } to { box-shadow: 0 0 0 7px #ff531466; } }
+
+/* ขอบจอระหว่างที่สกิลของเราได้ผล */
+.skill-frame { position: absolute; inset: 0; opacity: 0; pointer-events: none; transition: opacity 160ms; }
+[data-skill='shield'] .skill-frame { opacity: 1; box-shadow: inset 0 0 0 5px #fff, inset 0 0 0 7px rgb(21 24 27 / 0.6), inset 0 0 60px 12px rgb(255 255 255 / 0.5); }
+[data-skill='surge'] .skill-frame { opacity: 1; box-shadow: inset 0 0 0 5px #ff5314, inset 0 0 0 7px rgb(21 24 27 / 0.6), inset 0 0 60px 12px rgb(255 83 20 / 0.42); }
+
 .rotate { display: none; }
 
 @media (orientation: portrait) {
@@ -906,11 +958,11 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   .bottombar { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .bottombar .guns { grid-row: auto; }
   .guns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .loadout { grid-template-columns: minmax(0, 1fr); }
   .modes { grid-template-columns: minmax(0, 1fr); height: auto; }
   .entry-ways { grid-template-columns: 1fr; }
   .entry-ways > * + * { padding-left: 0; margin-left: 0; border-left: 0; border-top: 1px solid var(--line); }
   .screen-lobby { height: auto; }
-  .lobby-rules { flex-wrap: wrap; }
   .segments,
   .segments label { flex: 1 1 auto; }
   .segments span { padding: 0 8px; }
@@ -985,7 +1037,8 @@ dialog::backdrop { background: rgb(21 24 27 / 0.6); }
   .screen-results :is(th, td) { padding-block: 3px; }
   .mode-text { padding-block: 7px 9px; }
   .gun-info h1 { font-size: 1.5rem; }
-  .gun-card img { height: 32px; }
+  .gun-card :is(img, .icon) { height: 32px; }
+  .gun-card > .icon { height: 32px; padding: 3px; }
   .main-button.big { min-height: 56px; }
   dialog .help { gap: 2px; }
 }

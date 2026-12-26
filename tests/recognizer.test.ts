@@ -103,13 +103,13 @@ describe('อ่านคนจากภาพ', () => {
 const sense = (yaw: number | null, over: Partial<Sense> = {}): Sense => ({ yaw: yaw === null ? null : yaw * RAD, sees: [], halfFov: 33 * RAD, walking: null, zero: 1, north: 0, ...over });
 const sight = (trackId: number, bearing: number, over: Partial<Sighting> = {}): Sighting => ({ trackId, bearing: bearing * RAD, range: 3, facing: null, walking: null, ...over });
 /** เครื่องที่รู้ทิศของทุกคนแล้ว และตรงกับเราพอดี */
-const oriented = (ids: number[], cfg = CONFIG.recognition) => {
+const oriented = (ids: number[], cfg = CONFIG.recognition, me?: number) => {
   const shifts: Shifts = new Map(ids.map((id) => {
     const belief = new ShiftBelief(cfg);
     belief.learn(belief.shifts.map((s) => 1e-9 + bell(turnBetween(s, 0), 4 * RAD)), 0);
     return [id, { zeros: '0 1', belief }];
   }));
-  return new Recognizer(ids, cfg, shifts);
+  return new Recognizer(ids, cfg, shifts, me);
 };
 const watch = (r: Recognizer, sightings: Sighting[], senses: (Sense | null)[], ms = 1500, from = 0) => {
   for (let t = from; t <= from + ms; t += 100) r.observe(sightings, senses, t);
@@ -247,6 +247,24 @@ describe('ระบุคนจากเซนเซอร์', () => {
   });
   it('มุมข้ามรอยต่อ 180 องศา', () => {
     expect(turnBetween(179 * RAD, -179 * RAD) / RAD).toBeCloseTo(-2);
+  });
+});
+
+describe('เรดาร์', () => {
+  const [A, B] = [10, 20];
+  it('รู้ทิศจากที่เห็นเอง และจำได้จนข่าวเก่าเกินไป', () => {
+    const r = oriented([A, B]);
+    expect(r.whereIs(A, 0, 6000)).toBeNull();
+    watch(r, [sight(1, 10, { facing: 180 * RAD })], [sense(180), sense(60, { halfFov: 0 })]);
+    expect(r.whereIs(A, 1500, 6000)! / RAD).toBeCloseTo(10);
+    expect(r.whereIs(A, 1500 + 6000, 6000)).toBeNull();
+    expect(r.whereIs(B, 1500, 6000)).toBeNull();
+  });
+  it('ไม่เห็นเอง แต่เพื่อนที่กล้องเห็นเราบอกทิศได้', () => {
+    const ME = 1;
+    const r = oriented([A, B], CONFIG.recognition, ME);
+    watch(r, [], [sense(140, { sees: [{ bearing: 150 * RAD, range: 3, id: ME }] }), null]);
+    expect(turnBetween(r.whereIs(A, 1500, 6000)!, -30 * RAD) / RAD).toBeCloseTo(0, 0);
   });
 });
 

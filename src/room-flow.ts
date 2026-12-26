@@ -182,6 +182,10 @@ export class RoomFlow {
         saveSettings({ rules });
         room.setRules(rules);
       },
+      skill: (id) => {
+        saveSettings({ skill: id });
+        room.setSkill(id);
+      },
       team: (team) => room.setTeam(team),
       share: () => share(room.code),
       leave: () => {
@@ -192,6 +196,7 @@ export class RoomFlow {
     this.host.show(this.lobby.el);
     // บอกทุกครั้งที่กลับห้องรอ เผื่อเปลี่ยนปืนพอดีกับตอนที่เกมเริ่ม
     room.setGun(settings.gun);
+    room.setSkill(settings.skill);
   }
 }
 

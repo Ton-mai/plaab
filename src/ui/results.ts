@@ -27,7 +27,7 @@ export function resultScreen(state: Snapshot, me: number, onLobby: () => void): 
      </header>
      <section class="panel">
        <table>
-         <thead><tr><th scope="col">ผู้เล่น</th><th scope="col">เก็บได้</th><th scope="col">โดนเก็บ</th><th scope="col">ดาเมจ</th><th scope="col">แม่น</th><th scope="col">โดนหัว</th></tr></thead>
+         <thead><tr><th scope="col">ผู้เล่น</th>${rules.mode === 'bounty' ? '<th scope="col">แต้ม</th>' : ''}<th scope="col">เก็บได้</th><th scope="col">โดนเก็บ</th><th scope="col">ดาเมจ</th><th scope="col">แม่น</th><th scope="col">โดนหัว</th></tr></thead>
          <tbody></tbody>
        </table>
      </section>`,
@@ -37,7 +37,7 @@ export function resultScreen(state: Snapshot, me: number, onLobby: () => void): 
 
   const name = (id: number) => players.find((p) => p.id === id)?.name ?? 'คนที่ออกไป';
   const row = (player: PlayerView) => {
-    const { kills, outs, damage, shots, hits, heads, took } = player.score;
+    const { kills, outs, points, damage, shots, hits, heads, took } = player.score;
     const tr = document.createElement('tr');
     tr.classList.toggle('me', player.id === me);
     tr.style.setProperty('--seat', SEATS[rules.teams ? TEAMS[player.team].seat : players.indexOf(player) % SEATS.length]!.color);
@@ -47,7 +47,9 @@ export function resultScreen(state: Snapshot, me: number, onLobby: () => void): 
     who.append(Object.assign(document.createElement('b'), { textContent: player.id === me ? `${player.name} (คุณ)` : player.name }));
     who.append(Object.assign(document.createElement('span'), { textContent: took.length ? `เก็บ ${took.map(([id, count]) => `${name(id)} ${count}`).join(', ')}` : 'ไม่ได้เก็บใคร' }));
     // ยังไม่ได้ยิงเลย ไม่มีความแม่น
-    tr.append(who, cell(String(kills)), cell(String(outs)), cell(String(damage)), cell(shots ? `${Math.round((hits / shots) * 100)}%` : '-'), cell(String(heads)));
+    if (rules.mode === 'bounty') tr.append(cell(String(points)));
+    tr.prepend(who);
+    tr.append(cell(String(kills)), cell(String(outs)), cell(String(damage)), cell(shots ? `${Math.round((hits / shots) * 100)}%` : '-'), cell(String(heads)));
     return tr;
   };
   const winners = new Set(state.winners ?? []);

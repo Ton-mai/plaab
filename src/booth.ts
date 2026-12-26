@@ -30,6 +30,8 @@ export interface Booth {
   shoot(now: number): ShotOutcome;
   /** ตอนนี้ยิงไม่ได้เพราะอะไร ว่างคือยิงได้ */
   hold?(now: number): string;
+  /** กดใช้สกิล มีเฉพาะโหมดห้อง */
+  cast?(): void;
   /** ผู้เล่นเริ่มรีโหลด */
   reloaded?(): void;
   /** ฉาก 3D และป้ายของโหมดนี้ ครั้งเดียวต่อเฟรม */
